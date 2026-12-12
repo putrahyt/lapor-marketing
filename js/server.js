@@ -1,11 +1,13 @@
 // Koneksi ke "server" Google Apps Script milik akun marketing.
-// Petugas tidak perlu login Google: cukup URL server + kode akses (sekali per perangkat).
+// Petugas tidak perlu login Google: cukup login dengan akun aplikasi (dibuat admin).
 
 export const server = {
-  isConfigured(settings) { return !!(settings.serverUrl && settings.accessKey); },
+  token: '',
+  onAuthError: null,
+  isConfigured(settings) { return !!(settings.serverUrl && this.token); },
 
   async call(settings, action, payload = {}) {
-    if (!this.isConfigured(settings)) throw Object.assign(new Error('Server belum diatur. Buka Pengaturan.'), { code: 'NO_CONFIG' });
+    if (!settings.serverUrl) throw Object.assign(new Error('Alamat server belum diatur.'), { code: 'NO_CONFIG' });
     if (!navigator.onLine) throw Object.assign(new Error('Sedang offline'), { code: 'OFFLINE' });
     let res;
     try {
@@ -13,7 +15,7 @@ export const server = {
       res = await fetch(settings.serverUrl, {
         method: 'POST', redirect: 'follow',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ ...payload, action, key: settings.accessKey }),
+        body: JSON.stringify({ ...payload, action, token: this.token }),
       });
     } catch (e) {
       throw new Error('Tidak bisa menghubungi server. Periksa internet atau URL server.');
@@ -23,7 +25,10 @@ export const server = {
     try { out = JSON.parse(txt); } catch {
       throw new Error(/<html/i.test(txt) ? 'URL server salah atau akses web app belum "Anyone/Siapa saja".' : 'Jawaban server tidak dikenali.');
     }
-    if (!out.ok) throw new Error(out.error || 'Server menolak permintaan');
+    if (!out.ok) {
+      if (out.code === 'AUTH' && action !== 'login') this.onAuthError?.(out.error);
+      throw Object.assign(new Error(out.error || 'Server menolak permintaan'), { code: out.code });
+    }
     return out;
   },
 };
@@ -44,8 +49,8 @@ export function reportFolderName(r) {
 }
 
 // Link pengaturan sekali klik untuk dibagikan ke petugas
-export const makeSetupLink = (settings) => `${location.origin}${location.pathname}#/setup?c=${encodeURIComponent(btoa(JSON.stringify({ u: settings.serverUrl, k: settings.accessKey })))}`;
+export const makeSetupLink = (settings) => `${location.origin}${location.pathname}#/setup?c=${encodeURIComponent(btoa(JSON.stringify({ u: settings.serverUrl })))}`;
 export function parseSetup(c) {
-  try { const o = JSON.parse(atob(decodeURIComponent(c))); if (o.u && o.k) return { serverUrl: o.u, accessKey: o.k }; } catch { /* ignore */ }
+  try { const o = JSON.parse(atob(decodeURIComponent(c))); if (o.u) return { serverUrl: o.u }; } catch { /* ignore */ }
   return null;
 }

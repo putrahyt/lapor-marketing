@@ -1,13 +1,18 @@
 /**
  * SERVER APLIKASI LAPOR MARKETING (Google Apps Script)
  * ------------------------------------------------------------
- * Dipasang SEKALI di akun Google marketing. Semua petugas cukup memakai aplikasi
- * tanpa login Google: foto & data otomatis masuk ke Google Drive akun ini.
+ * Dipasang SEKALI di akun Google marketing. Petugas tidak perlu login Google:
+ * foto & data otomatis masuk ke Google Drive akun ini.
  *
- * Yang perlu diubah hanya KODE_AKSES di bawah (bebas, mis. "marketing2026").
- * Kode ini dimasukkan sekali di aplikasi setiap HP/laptop petugas.
+ * Login aplikasi memakai akun yang dibuat admin (tab "Pengguna" di spreadsheet).
+ * Akun admin pertama: username "admin", password = PASSWORD_ADMIN_AWAL di bawah.
+ * Ganti password itu sebelum Deploy. Setelah login, admin bisa mengganti password
+ * dan membuat akun petugas dari menu Pengaturan di aplikasi.
+ *
+ * Lupa password admin? Jalankan fungsi resetPasswordAdmin dari editor ini (▶ Run):
+ * password akun "admin" kembali ke PASSWORD_ADMIN_AWAL.
  */
-const KODE_AKSES = 'GANTI-KODE-INI';
+const PASSWORD_ADMIN_AWAL = 'GANTI-PASSWORD-INI';
 
 // Opsional
 const NAMA_FOLDER_UTAMA = 'Laporan Kegiatan Marketing';
@@ -56,13 +61,19 @@ function doPost(e) {
   let out;
   try {
     const req = JSON.parse(e.postData.contents);
-    if (String(req.key || '') !== KODE_AKSES) throw new Error('Kode akses salah. Periksa kode di Pengaturan aplikasi.');
-    if (req.action === 'ping') out = ping();
-    else if (req.action === 'upload') out = upload(req);
-    else if (req.action === 'sync') out = sync(req);
+    const a = req.action;
+    if (a === 'ping') out = { ok: true, app: 'lapor-marketing' };
+    else if (a === 'login') out = login(req);
+    else if (a === 'me') out = { ok: true, user: publicUser(auth(req)) };
+    else if (a === 'upload') { auth(req); out = upload(req); }
+    else if (a === 'sync') out = sync(req, auth(req));
+    else if (a === 'users') { auth(req, true); out = { ok: true, users: loadUsers().list.map(publicUser) }; }
+    else if (a === 'saveUser') out = saveUser(req, auth(req, true));
+    else if (a === 'deleteUser') out = deleteUser(req, auth(req, true));
+    else if (a === 'changePassword') out = changePassword(req, auth(req));
     else throw new Error('Aksi tidak dikenal');
   } catch (err) {
-    out = { ok: false, error: String((err && err.message) || err) };
+    out = { ok: false, error: String((err && err.message) || err), code: (err && err.code) || '' };
   }
   return json(out);
 }
@@ -71,9 +82,124 @@ function json(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function ping() {
+/* ---------------- Akun pengguna & login ---------------- */
+const USERS_TAB = { title: 'Pengguna', store: 'users', cols: [['username', 'Username'], ['nama', 'Nama'], ['role', 'Peran'], ['aktif', 'Aktif'], ['hash', 'Hash Password'], ['salt', 'Salt'], ['createdAt', 'Dibuat']] };
+
+function authError(msg) { const e = new Error(msg); e.code = 'AUTH'; return e; }
+function secret() {
+  const p = PropertiesService.getScriptProperties();
+  let s = p.getProperty('SECRET');
+  if (!s) { s = Utilities.getUuid() + Utilities.getUuid(); p.setProperty('SECRET', s); }
+  return s;
+}
+function sign(s) { return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(s, secret())); }
+function hashPw(pw, salt) {
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + ':' + pw, Utilities.Charset.UTF_8));
+}
+function publicUser(u) { return { username: u.username, nama: u.nama, role: u.role, aktif: u.aktif }; }
+
+function loadUsers() {
+  const d = loadTab(spreadsheet(), USERS_TAB);
+  let list = d.rows.map(function (r) {
+    const u = fromRow(d, r);
+    u.username = String(u.username).toLowerCase().trim();
+    u.role = norm(u.role) === 'admin' ? 'admin' : 'petugas';
+    u.aktif = norm(u.aktif) !== 'tidak';
+    return u;
+  }).filter(function (u) { return u.username; });
+  if (!list.some(function (u) { return u.role === 'admin'; })) {
+    const salt = Utilities.getUuid();
+    list.push({ username: 'admin', nama: 'Admin Marketing', role: 'admin', aktif: true, salt: salt, hash: hashPw(PASSWORD_ADMIN_AWAL, salt), createdAt: new Date().toISOString() });
+    saveUsers(d, list);
+  }
+  return { d: d, list: list };
+}
+function saveUsers(d, list) {
+  d.rows = list.map(function (u) { return toRow(d, { username: u.username, nama: u.nama, role: u.role, aktif: u.aktif ? 'Ya' : 'Tidak', hash: u.hash, salt: u.salt, createdAt: u.createdAt || '' }); });
+  d.changed = true;
+  writeTab(d);
+}
+
+function login(req) {
+  const username = String(req.username || '').toLowerCase().trim();
+  const u = loadUsers().list.filter(function (x) { return x.username === username; })[0];
+  Utilities.sleep(300); // perlambat tebak-tebakan password
+  if (!u || !u.aktif || hashPw(String(req.password || ''), u.salt) !== u.hash) throw authError('Username atau password salah');
+  const payload = Utilities.base64EncodeWebSafe(JSON.stringify({ u: u.username, exp: Date.now() + 90 * 864e5 }));
+  return { ok: true, token: payload + '.' + sign(payload), user: publicUser(u) };
+}
+
+function auth(req, needAdmin) {
+  const parts = String(req.token || '').split('.');
+  if (parts.length !== 2 || sign(parts[0]) !== parts[1]) throw authError('Silakan login dulu');
+  const o = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString());
+  if (o.exp < Date.now()) throw authError('Sesi login berakhir, silakan login lagi');
+  const u = loadUsers().list.filter(function (x) { return x.username === o.u; })[0];
+  if (!u || !u.aktif) throw authError('Akun tidak aktif. Hubungi admin.');
+  if (needAdmin && u.role !== 'admin') throw new Error('Hanya admin yang boleh melakukan ini');
+  return u;
+}
+
+function saveUser(req, me) {
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const x = req.user || {};
+    const username = String(x.username || '').toLowerCase().trim();
+    if (!/^[a-z0-9._-]{3,30}$/.test(username)) throw new Error('Username 3-30 huruf kecil/angka (boleh . _ -), tanpa spasi');
+    const U = loadUsers();
+    let u = U.list.filter(function (y) { return y.username === username; })[0];
+    if (req.isNew && u) throw new Error('Username sudah dipakai');
+    if (!u) {
+      if (!x.password || String(x.password).length < 6) throw new Error('Password minimal 6 karakter');
+      u = { username: username, createdAt: new Date().toISOString() };
+      U.list.push(u);
+    }
+    u.nama = String(x.nama || u.nama || username).trim();
+    u.role = x.role === 'admin' ? 'admin' : 'petugas';
+    u.aktif = x.aktif !== false;
+    if (u.username === me.username && (u.role !== 'admin' || !u.aktif)) throw new Error('Tidak bisa menurunkan/menonaktifkan akun sendiri');
+    if (x.password) {
+      if (String(x.password).length < 6) throw new Error('Password minimal 6 karakter');
+      u.salt = Utilities.getUuid(); u.hash = hashPw(String(x.password), u.salt);
+    }
+    saveUsers(U.d, U.list);
+    return { ok: true, users: U.list.map(publicUser) };
+  } finally { lock.releaseLock(); }
+}
+
+function deleteUser(req, me) {
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const username = String(req.username || '').toLowerCase();
+    if (username === me.username) throw new Error('Tidak bisa menghapus akun sendiri');
+    const U = loadUsers();
+    saveUsers(U.d, U.list.filter(function (u) { return u.username !== username; }));
+    return { ok: true, users: loadUsers().list.map(publicUser) };
+  } finally { lock.releaseLock(); }
+}
+
+function changePassword(req, me) {
+  if (hashPw(String(req.oldPassword || ''), me.salt) !== me.hash) throw new Error('Password lama salah');
+  if (String(req.newPassword || '').length < 6) throw new Error('Password baru minimal 6 karakter');
+  const U = loadUsers();
+  U.list.forEach(function (u) { if (u.username === me.username) { u.salt = Utilities.getUuid(); u.hash = hashPw(String(req.newPassword), u.salt); } });
+  saveUsers(U.d, U.list);
+  return { ok: true };
+}
+
+// Jalankan dari editor jika lupa password admin
+function resetPasswordAdmin() {
+  const U = loadUsers();
+  let a = U.list.filter(function (u) { return u.username === 'admin'; })[0];
+  if (!a) { a = { username: 'admin', nama: 'Admin Marketing', createdAt: new Date().toISOString() }; U.list.push(a); }
+  a.role = 'admin'; a.aktif = true; a.salt = Utilities.getUuid(); a.hash = hashPw(PASSWORD_ADMIN_AWAL, a.salt);
+  saveUsers(U.d, U.list);
+  Logger.log('Password akun "admin" sudah dikembalikan ke PASSWORD_ADMIN_AWAL');
+}
+
+function info() {
   const ss = spreadsheet();
-  return { ok: true, akun: Session.getEffectiveUser().getEmail(), folderUrl: rootFolder().getUrl(), sheetUrl: ss.getUrl() };
+  return { akun: Session.getEffectiveUser().getEmail(), folderUrl: rootFolder().getUrl(), sheetUrl: ss.getUrl() };
 }
 
 /* ---------------- Folder Drive ---------------- */
@@ -238,13 +364,14 @@ function writeTab(d) {
   if (d.rows.length) sh.getRange(2, 1, d.rows.length, w).setValues(d.rows);
 }
 
-function sync(req) {
+function sync(req, me) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
     const ss = spreadsheet();
     const T = tabs().map(function (t) { return loadTab(ss, t); });
     const ch = req.changes || {};
+    if (me.role !== 'admin') { ch.jenis = []; ch.deletes = (ch.deletes || []).filter(function (x) { return x.store !== 'jenis'; }); }
     const byStore = function (store) { return T.filter(function (d) { return d.t.store === store; }); };
     const removeId = function (store, id, keep) {
       byStore(store).forEach(function (d) {
@@ -284,7 +411,9 @@ function sync(req) {
     });
     const data = { reports: [], mahasiswa: [], jenis: [] };
     T.forEach(function (d) { d.rows.forEach(function (r) { data[d.t.store].push(fromRow(d, r)); }); });
-    return { ok: true, data: data, sheetUrl: ss.getUrl(), folderUrl: rootFolder().getUrl(), time: new Date().toISOString() };
+    const res = { ok: true, data: data, time: new Date().toISOString(), user: publicUser(me) };
+    if (me.role === 'admin') { res.sheetUrl = ss.getUrl(); res.folderUrl = rootFolder().getUrl(); }
+    return res;
   } finally {
     lock.releaseLock();
   }
@@ -292,7 +421,8 @@ function sync(req) {
 
 // Jalankan fungsi ini sekali dari editor (tombol ▶ Run) untuk memberi izin & membuat folder/spreadsheet
 function setupAwal() {
-  const r = ping();
-  sync({ changes: {} });
+  const r = info();
+  loadUsers();
+  sync({ changes: {} }, { role: 'admin', username: 'admin' });
   Logger.log('Siap! Folder: ' + r.folderUrl + '  Spreadsheet: ' + r.sheetUrl);
 }

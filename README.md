@@ -5,6 +5,7 @@ Aplikasi web (PWA) untuk mencatat kegiatan marketing ke **Sekolah, Dinas, Perusa
 - Bisa dibuka di laptop dan HP (responsive), dan bisa dipasang seperti aplikasi ("Install / Tambah ke Layar Utama").
 - **Bisa offline.** Laporan dan foto disimpan di perangkat. Setelah online lagi, foto diunggah otomatis ke Google Drive.
 - **Petugas tidak perlu login Google.** Foto & data masuk ke Drive akun marketing.
+- **Login aplikasi (admin & petugas).** Akun dibuat admin di aplikasi. Hanya **admin** yang bisa membuka menu **Pengaturan**, mengelola akun, dan mengubah jenis kegiatan.
 - **Dokumentasi masuk ke Google Drive, dipisah per laporan:**
   ```
   Laporan Kegiatan Marketing/
@@ -42,15 +43,19 @@ Petugas **tidak perlu login Google**. Semua foto & data dikirim ke Drive akun ma
 
 1. Login ke akun Google **marketing**, buka https://script.google.com → **Proyek baru / New project**.
 2. Hapus isi editor, lalu salin-tempel seluruh isi file [`google-apps-script/Code.gs`](google-apps-script/Code.gs).
-3. Di baris paling atas, ganti `GANTI-KODE-INI` dengan kode akses buatan Anda, misalnya `marketing2026`. Klik ikon **Simpan** 💾.
+3. Di bagian atas, ganti `GANTI-PASSWORD-INI` dengan password awal untuk akun **admin** (minimal 6 karakter). Klik ikon **Simpan** 💾.
 4. Klik **Terapkan / Deploy → Deployment baru / New deployment** → ikon roda ⚙ → **Aplikasi web / Web app**.
    - *Jalankan sebagai / Execute as*: **Saya (akun marketing)**
    - *Yang memiliki akses / Who has access*: **Siapa saja / Anyone**
    - Klik **Terapkan / Deploy** → **Izinkan akses / Authorize access** → pilih akun → **Lanjutan / Advanced** → **Buka … (tidak aman)** → **Izinkan / Allow**.
 5. Salin **URL aplikasi web** (berakhiran `/exec`).
-6. Buka aplikasi → **Pengaturan** → isi **URL server** dan **Kode akses** → klik **Simpan & tes koneksi**.
-   Folder **Laporan Kegiatan Marketing** dan spreadsheet **Data Aplikasi Lapor Marketing** otomatis dibuat di Drive marketing.
-7. Klik **Link pengaturan untuk petugas** dan kirim link itu ke petugas lewat WhatsApp. Petugas cukup membuka link tersebut, lalu aplikasi langsung tersambung.
+6. Buka aplikasi. Di layar login isi **Alamat server** (URL tadi), username **admin**, dan password dari langkah 3 → **Masuk**.
+   Folder **Laporan Kegiatan Marketing** dan spreadsheet **Data Aplikasi Lapor Marketing** (dengan tab **Pengguna**) otomatis dibuat di Drive marketing.
+7. Buka **Pengaturan → Akun pengguna → Tambah akun** untuk setiap petugas (username + password). Ganti juga password admin lewat ikon gembok 🔒.
+8. Klik **Link pengaturan untuk petugas** dan kirim link itu ke petugas lewat WhatsApp, bersama username & password masing-masing. Petugas membuka link, lalu login.
+
+> Lupa password admin? Di editor Apps Script pilih fungsi `resetPasswordAdmin` → **Jalankan / Run**. Password akun `admin` kembali ke `PASSWORD_ADMIN_AWAL`.
+> Akun petugas yang dinonaktifkan atau dihapus langsung tidak bisa login/mengirim data.
 
 > Jika suatu saat kode `Code.gs` diperbarui: tempel kode baru → **Deploy → Kelola deployment / Manage deployments** → ✏️ → Versi: **Versi baru** → Deploy. URL tetap sama.
 

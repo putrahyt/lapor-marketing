@@ -1,5 +1,5 @@
 // Struktur kategori & field mengikuti file "Laporan Kegiatan Marketing 2026.xlsx"
-export const APP_VERSION = '2.0.0';
+export const APP_VERSION = '2.1.0';
 
 // Field umum yang dipakai semua kategori (urutan = urutan kolom di Excel)
 // key: nama properti di database, label: judul kolom/field
@@ -71,12 +71,11 @@ export const catById = (id) => CATEGORIES.find((c) => c.id === id) || CATEGORIES
 export const BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus',
   'September', 'Oktober', 'November', 'Desember'];
 
-// Isi SERVER_URL setelah server Apps Script dipasang, agar petugas cukup memasukkan kode akses
+// (Opsional) Isi SERVER_URL setelah server Apps Script dipasang, agar petugas tidak perlu memasukkan alamat server saat login.
 export const SERVER_URL = '';
 
 export const DEFAULT_SETTINGS = {
   serverUrl: SERVER_URL,
-  accessKey: '',
   petugas: '',
   instansi: 'STMIK Triguna Dharma',
   compressImages: true,

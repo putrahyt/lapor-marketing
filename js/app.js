@@ -113,6 +113,11 @@ async function route() {
   document.title = `${r.title} · Laporan Marketing`;
   $('#back-btn').hidden = !['laporan', 'edit', 'jenis'].includes(name);
   try {
+    if (ADMIN_ROUTES.includes(name) && !isAdmin()) {
+      if (session) toast('Menu ini khusus admin', 'error');
+      location.replace('#/dashboard');
+      return;
+    }
     await r.render(view(), path[1]);
   } catch (e) {
     console.error(e);
@@ -148,7 +153,7 @@ async function viewDashboard(el) {
   let banner = '';
   if (!reports.length) {
     banner = `<div class="banner banner-info">${icon('database')}<div><b>Belum ada data.</b> Mulai input laporan baru, atau impor data dari file Excel “Laporan Kegiatan Marketing 2026.xlsx”.</div>
-      <div class="banner-act"><button class="btn btn-sm btn-primary" id="dash-import">${icon('upload')}Impor Excel</button></div></div>`;
+      <div class="banner-act"><button class="btn btn-sm btn-primary admin-only" id="dash-import">${icon('upload')}Impor Excel</button></div></div>`;
   } else if (!server.isConfigured(settings)) {
     banner = `<div class="banner banner-warn">${icon('alert')}<div><b>Koneksi ke Google Drive marketing belum diatur.</b> Laporan & foto tetap tersimpan di perangkat dan dikirim setelah koneksi diisi.</div>
       <div class="banner-act"><a class="btn btn-sm" href="#/pengaturan">Atur sekarang</a></div></div>`;
@@ -159,7 +164,7 @@ async function viewDashboard(el) {
 
   el.innerHTML = `
     <div class="page-head">
-      <div><h2>Halo${settings.petugas ? ', ' + esc(settings.petugas.split(' ')[0]) : ''} 👋</h2><p class="muted">${fmtTgl(today())}</p></div>
+      <div><h2>Halo${petugasName() ? ', ' + esc(petugasName().split(' ')[0]) : ''} 👋</h2><p class="muted">${fmtTgl(today())}</p></div>
       <div class="row gap">
         <select id="dash-year" class="input input-sm" aria-label="Tahun">${ys.map((v) => `<option ${v === y ? 'selected' : ''}>${v}</option>`).join('')}</select>
         <a href="#/input" class="btn btn-primary hide-mobile">${icon('plus')}Input Laporan</a>
@@ -252,7 +257,7 @@ async function viewForm(el, id) {
   let r = id ? await db.get('reports', id) : null;
   if (id && !r) { el.innerHTML = `<div class="empty">${icon('alert')}<p>Laporan tidak ditemukan.</p></div>`; return; }
   const existingFiles = id ? await db.byIndex('files', 'reportId', id) : [];
-  r ||= { kategori: qs().get('kategori') || 'sekolah', tanggal: today(), petugas: settings.petugas };
+  r ||= { kategori: qs().get('kategori') || 'sekolah', tanggal: today(), petugas: petugasName() };
   const newFiles = []; // {file, url}
   const removed = new Set();
 
@@ -582,7 +587,7 @@ async function viewRekap(el) {
       <div class="row gap wrap">
         <button class="btn btn-primary" id="x-excel">${icon('download')}Export Excel</button>
         <button class="btn btn-ghost" id="x-print">${icon('printer')}Cetak / PDF</button>
-        <button class="btn btn-ghost" id="x-import">${icon('upload')}Impor Excel</button>
+        <button class="btn btn-ghost admin-only" id="x-import">${icon('upload')}Impor Excel</button>
       </div>
     </div>
     <section class="card">
@@ -624,7 +629,7 @@ function printReport(reports, period) {
       return `<h3>${esc(c.title)}</h3><table><thead><tr><th>No</th><th>Tanggal</th><th>Wilayah</th><th>${c.nameLabel}</th><th>Alamat</th><th>${c.contactLabel}</th><th>No HP</th><th>Jenis Kegiatan</th>${c.extra.map((e) => `<th>${e.label}</th>`).join('')}<th>Dokumentasi</th></tr></thead>
         <tbody>${rs.map((r, i) => `<tr><td>${i + 1}</td><td>${fmtTgl(r.tanggal, 'short')}</td><td>${esc(r.wilayah)}</td><td>${esc(r.nama)}</td><td>${esc(r.alamat)}</td><td>${esc(r.kontak)}</td><td>${esc(r.noHp)}</td><td>${esc(r.jenisKegiatan)}</td>${c.extra.map((e) => `<td>${esc(r[e.key] ?? '')}</td>`).join('')}<td>${r.driveFolderLink || r.dokumentasiLink ? `<a href="${esc(r.driveFolderLink || r.dokumentasiLink)}">Lihat</a>` : '-'}</td></tr>`).join('')}</tbody></table>`;
     }).join('')}
-    <div class="print-sign"><div><p>Mengetahui,</p><br><br><br><p>(..............................)</p></div><div><p>${fmtTgl(today()).split(', ')[1]}<br>Petugas Marketing,</p><br><br><p>(${esc(settings.petugas || '..............................')})</p></div></div>`;
+    <div class="print-sign"><div><p>Mengetahui,</p><br><br><br><p>(..............................)</p></div><div><p>${fmtTgl(today()).split(', ')[1]}<br>Petugas Marketing,</p><br><br><p>(${esc(petugasName() || '..............................')})</p></div></div>`;
   window.print();
 }
 
@@ -865,17 +870,11 @@ async function viewJenis(el) {
 /* ---------------- Link pengaturan otomatis ---------------- */
 async function viewSetup(el) {
   const cfg = parseSetup(qs().get('c') || '');
-  if (!cfg) { el.innerHTML = `<div class="empty">${icon('alert')}<p>Link pengaturan tidak valid. Minta link baru ke admin.</p><a class="btn" href="#/dashboard">Ke Beranda</a></div>`; return; }
-  await saveSettings(cfg);
-  el.innerHTML = `<div class="empty">${icon('cloudCheck')}<p><b>Aplikasi sudah tersambung ke Google Drive marketing.</b><br>Mengambil data laporan…</p></div>`;
   history.replaceState(null, '', '#/dashboard');
-  await runSync();
-  const nama = await modal({
-    title: 'Siapa nama Anda?',
-    body: '<p class="small muted">Dipakai sebagai nama petugas di setiap laporan.</p><input class="input mt" name="petugas" placeholder="Nama petugas">',
-    actions: [{ label: 'Lewati', value: null }, { label: 'Simpan', value: (w) => $('[name=petugas]', w).value.trim() || null }],
-  });
-  if (nama) await saveSettings({ petugas: nama });
+  if (!cfg) { toast('Link pengaturan tidak valid. Minta link baru ke admin.', 'error', 6000); return route(); }
+  await saveSettings(cfg);
+  toast('Aplikasi tersambung ke server marketing', 'success');
+  if (!session) return showLogin();
   route();
 }
 
@@ -897,10 +896,9 @@ async function viewSettings(el) {
     <section class="card">
       <h3 class="card-title">${icon('google')}Koneksi Google Drive marketing</h3>
       <p class="muted small">Petugas <b>tidak perlu login Google</b>. Foto & data dikirim ke Google Drive akun marketing melalui server kecil (Google Apps Script) yang dipasang sekali oleh admin.</p>
-      <form id="s-server" class="fields mt">
+      <form id="s-server" class="fields mt" onsubmit="return false">
         <label class="field field-full"><span>URL server (Web app Apps Script)</span><input class="input mono" name="serverUrl" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(settings.serverUrl)}"></label>
-        <label class="field"><span>Kode akses</span><input class="input" name="accessKey" type="password" autocomplete="off" placeholder="Dari admin marketing" value="${esc(settings.accessKey)}"></label>
-        <div class="field"><span>&nbsp;</span><button type="button" class="btn btn-primary" id="s-test">${icon('check')}Simpan & tes koneksi</button></div>
+        <div class="field"><button type="button" class="btn btn-primary" id="s-test">${icon('check')}Simpan & tes koneksi</button></div>
       </form>
       <div class="drive-status mt" id="s-status">
         <span class="sync-dot" data-state="${!navigator.onLine ? 'off' : nPend ? 'warn' : lastSync && configured ? 'ok' : 'idle'}"></span>
@@ -914,6 +912,12 @@ async function viewSettings(el) {
         ${configured ? `<button class="btn btn-ghost" id="s-share">${icon('link')}Link pengaturan untuk petugas</button>` : ''}
       </div>
       <p class="muted small mt">Data laporan tersimpan di spreadsheet <b>“${SPREADSHEET_NAME}”</b> dan foto di folder per laporan. Laporan dari semua HP/laptop otomatis tergabung.</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h3 class="card-title" style="margin:0">${icon('users')}Akun pengguna</h3><button class="btn btn-primary btn-sm" id="u-add">${icon('plus')}Tambah akun</button></div>
+      <p class="muted small">Hanya <b>admin</b> yang bisa membuka menu Pengaturan & mengelola jenis kegiatan. <b>Petugas</b> bisa input laporan, melihat riwayat, rekap, dan export.</p>
+      <div class="list mt" id="u-list"><p class="muted small">Memuat daftar akun…</p></div>
     </section>
 
     <section class="card">
@@ -935,7 +939,6 @@ async function viewSettings(el) {
     <section class="card">
       <h3 class="card-title">${icon('user')}Profil & tampilan</h3>
       <form id="s-profile" class="fields">
-        <label class="field"><span>Nama petugas (default)</span><input class="input" name="petugas" value="${esc(settings.petugas)}"></label>
         <label class="field"><span>Nama instansi (kop laporan cetak)</span><input class="input" name="instansi" value="${esc(settings.instansi)}"></label>
         <label class="field"><span>Tema</span><select class="input" name="theme">
           <option value="auto" ${settings.theme === 'auto' ? 'selected' : ''}>Ikuti sistem</option>
@@ -979,16 +982,15 @@ async function viewSettings(el) {
 
   $('#s-test', el).onclick = async () => {
     const f = $('#s-server', el);
-    const url = f.serverUrl.value.trim(); const key = f.accessKey.value.trim();
+    const url = f.serverUrl.value.trim();
     if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) return invalid(f.serverUrl, 'URL server harus diawali https://script.google.com/…');
-    if (!key) return invalid(f.accessKey, 'Kode akses wajib diisi');
-    await saveSettings({ serverUrl: url, accessKey: key });
+    await saveSettings({ serverUrl: url });
     const btn = $('#s-test', el); btn.disabled = true; btn.textContent = 'Menghubungkan…';
     try {
-      const r = await server.call(settings, 'ping');
-      await db.setMeta('rootFolderLink', r.folderUrl); await db.setMeta('spreadsheetLink', r.sheetUrl);
-      toast(`Terhubung ke Drive ${r.akun || 'marketing'}`, 'success');
-      await runSync();
+      await server.call(settings, 'ping');
+      await server.call(settings, 'me');
+      toast('Server terhubung', 'success');
+      await runSync({ interactive: true });
       route();
     } catch (e) { toast(e.message, 'error', 7000); btn.disabled = false; btn.textContent = 'Simpan & tes koneksi'; }
   };
@@ -996,15 +998,17 @@ async function viewSettings(el) {
     const link = makeSetupLink(settings);
     await modal({
       title: 'Link pengaturan untuk petugas',
-      body: `<p class="small">Kirim link ini ke petugas (mis. lewat WhatsApp). Saat dibuka di HP mereka, aplikasi langsung tersambung ke Drive marketing tanpa perlu mengisi apa pun.</p>
+      body: `<p class="small">Kirim link ini ke petugas (mis. lewat WhatsApp). Saat dibuka di HP mereka, aplikasi langsung tersambung ke server; petugas tinggal login dengan username & password yang Anda buat.</p>
         <input class="input mono mt" readonly value="${esc(link)}" onclick="this.select()">
-        <p class="small muted mt">Link ini berisi kode akses, jadi bagikan hanya ke petugas marketing.</p>`,
+`,
       actions: [
         { label: 'Kirim via WhatsApp', value: () => { window.open('https://wa.me/?text=' + encodeURIComponent('Buka link ini untuk memasang aplikasi Lapor Marketing: ' + link), '_blank', 'noopener'); return null; }, cls: 'btn-ghost' },
         { label: 'Salin link', value: () => { navigator.clipboard?.writeText(link).then(() => toast('Link disalin', 'success')); return null; } },
       ],
     });
   });
+  loadUsersList(el);
+  $('#u-add', el).onclick = () => editUser(null, el);
   $('#d-import', el).onclick = importExcelFlow;
   $('#d-backup', el).onclick = async () => {
     const data = await backupData();
@@ -1041,10 +1045,155 @@ async function restoreData(data, skipConfirm) {
   toast('Data dipulihkan', 'success'); route(); scheduleSync();
 }
 
+/* ---------------- Login & akun ---------------- */
+let session = null;
+const isAdmin = () => session?.user?.role === 'admin';
+const petugasName = () => session?.user?.nama || settings.petugas || '';
+const ADMIN_ROUTES = ['pengaturan', 'jenis'];
+
+async function setSession(s) {
+  session = s;
+  server.token = s?.token || '';
+  await db.setMeta('session', s);
+  applyRole();
+}
+function applyRole() {
+  document.body.classList.toggle('role-petugas', !isAdmin());
+  $$('.user-name').forEach((e) => { e.textContent = session?.user?.nama || '-'; });
+  $$('.user-role').forEach((e) => { e.textContent = session ? (isAdmin() ? 'Admin' : 'Petugas') : ''; });
+}
+
+function showLogin(msg = '') {
+  let box = $('#login-screen');
+  if (!box) { box = document.createElement('div'); box.id = 'login-screen'; document.body.appendChild(box); }
+  const needServer = !settings.serverUrl;
+  box.innerHTML = `
+    <form class="login-card" id="login-form" autocomplete="on">
+      <img src="icons/icon-192.png" alt="" width="64" height="64">
+      <h1>Lapor Marketing</h1>
+      <p class="muted">Masuk untuk melanjutkan</p>
+      ${msg ? `<div class="login-msg">${icon('alert')}<span>${esc(msg)}</span></div>` : ''}
+      <label class="field"><span>Username</span><input class="input" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+      <label class="field"><span>Password</span><input class="input" name="password" type="password" autocomplete="current-password" required></label>
+      <label class="field server-field" ${needServer ? '' : 'hidden'}><span>Alamat server (dari admin)</span><input class="input mono" name="serverUrl" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(settings.serverUrl)}"></label>
+      <button class="btn btn-primary btn-block" id="login-btn">Masuk</button>
+      ${needServer ? '' : '<button type="button" class="link small" id="login-server">Ganti alamat server</button>'}
+      ${!navigator.onLine ? '<p class="small danger-text">Sedang offline. Login pertama kali butuh internet.</p>' : ''}
+    </form>`;
+  box.hidden = false;
+  document.body.classList.add('locked');
+  $('#login-server', box)?.addEventListener('click', () => { $('.server-field', box).hidden = false; });
+  setTimeout(() => $('[name=username]', box).focus(), 50);
+  $('#login-form', box).onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target; const btn = $('#login-btn', box);
+    const url = f.serverUrl.value.trim();
+    if (!url) return invalid(f.serverUrl, 'Isi alamat server dari admin');
+    if (url !== settings.serverUrl) await saveSettings({ serverUrl: url });
+    btn.disabled = true; btn.textContent = 'Memeriksa…';
+    try {
+      const r = await server.call(settings, 'login', { username: f.username.value.trim(), password: f.password.value });
+      await setSession({ token: r.token, user: r.user });
+      box.hidden = true; box.innerHTML = '';
+      document.body.classList.remove('locked');
+      toast(`Selamat datang, ${r.user.nama}`, 'success');
+      await route();
+      runSync();
+    } catch (err) {
+      btn.disabled = false; btn.textContent = 'Masuk';
+      toast(err.message, 'error', 6000);
+    }
+  };
+}
+
+async function logout() {
+  const n = (await pendingCount()) + (await pendingData());
+  if (!(await confirmDialog('Keluar dari akun?', n ? `Masih ada <b>${n} perubahan</b> yang belum terkirim. Perubahan tetap tersimpan di perangkat ini dan terkirim setelah login lagi.` : 'Anda perlu login lagi untuk memakai aplikasi.', 'Keluar', !!n))) return;
+  await setSession(null);
+  showLogin();
+}
+
+async function changePasswordFlow() {
+  const res = await modal({
+    title: 'Ganti password',
+    body: `<form class="fields" onsubmit="return false">
+      <label class="field field-full"><span>Password lama</span><input class="input" type="password" name="old" autocomplete="current-password"></label>
+      <label class="field field-full"><span>Password baru (min. 6 karakter)</span><input class="input" type="password" name="neu" autocomplete="new-password"></label></form>`,
+    actions: [{ label: 'Batal', value: null }, { label: 'Simpan', value: (w) => { const f = $('form', w); if (f.neu.value.length < 6) { toast('Password baru minimal 6 karakter', 'error'); return false; } return { oldPassword: f.old.value, newPassword: f.neu.value }; } }],
+  });
+  if (!res) return;
+  try { await server.call(settings, 'changePassword', res); toast('Password diganti', 'success'); } catch (e) { toast(e.message, 'error', 6000); }
+}
+
+let usersCache = [];
+async function loadUsersList(el) {
+  const box = $('#u-list', el);
+  if (!box) return;
+  if (!navigator.onLine) { box.innerHTML = '<p class="muted small">Daftar akun hanya bisa dilihat saat online.</p>'; return; }
+  try {
+    usersCache = (await server.call(settings, 'users')).users;
+    renderUsers(el);
+  } catch (e) { box.innerHTML = `<p class="small danger-text">${esc(e.message)}</p>`; }
+}
+function renderUsers(el) {
+  const box = $('#u-list', el);
+  if (!box) return;
+  box.innerHTML = usersCache.map((u) => `<div class="item">
+    <span class="item-ic">${icon(u.role === 'admin' ? 'settings' : 'user')}</span>
+    <span class="item-main"><span class="item-title">${esc(u.nama)} ${u.username === session?.user?.username ? '<span class="pill pill-muted">Anda</span>' : ''}</span>
+      <span class="item-sub">@${esc(u.username)} · ${u.role === 'admin' ? 'Admin' : 'Petugas'}${u.aktif ? '' : ' · <b class="danger-text">nonaktif</b>'}</span></span>
+    <button class="btn btn-ghost btn-sm" data-user="${esc(u.username)}">${icon('edit')}Ubah</button></div>`).join('');
+  $$('[data-user]', box).forEach((b) => { b.onclick = () => editUser(usersCache.find((u) => u.username === b.dataset.user), el); });
+}
+async function editUser(u, el) {
+  const isNew = !u;
+  const me = u && u.username === session?.user?.username;
+  const actions = [{ label: 'Batal', value: null }];
+  if (u && !me) actions.unshift({ label: 'Hapus', value: 'delete', cls: 'btn-ghost btn-danger-text' });
+  actions.push({ label: 'Simpan', value: (w) => {
+    const f = $('form', w);
+    const x = { username: f.username.value.trim().toLowerCase(), nama: f.nama.value.trim(), role: f.role.value, aktif: f.aktif.checked, password: f.password.value };
+    if (!/^[a-z0-9._-]{3,30}$/.test(x.username)) { toast('Username 3-30 huruf kecil/angka tanpa spasi', 'error'); return false; }
+    if (!x.nama) { toast('Nama wajib diisi', 'error'); return false; }
+    if ((isNew || x.password) && x.password.length < 6) { toast('Password minimal 6 karakter', 'error'); return false; }
+    if (!x.password) delete x.password;
+    return x;
+  } });
+  const res = await modal({
+    title: isNew ? 'Tambah akun' : `Ubah akun @${u.username}`,
+    body: `<form class="fields" onsubmit="return false" autocomplete="off">
+      <label class="field"><span>Username</span><input class="input" name="username" autocapitalize="none" value="${esc(u?.username || '')}" ${isNew ? '' : 'readonly'} placeholder="mis. budi"></label>
+      <label class="field"><span>Nama lengkap</span><input class="input" name="nama" value="${esc(u?.nama || '')}"></label>
+      <label class="field"><span>Peran</span><select class="input" name="role" ${me ? 'disabled' : ''}>
+        <option value="petugas" ${u?.role !== 'admin' ? 'selected' : ''}>Petugas</option><option value="admin" ${u?.role === 'admin' ? 'selected' : ''}>Admin</option></select></label>
+      <label class="field"><span>${isNew ? 'Password' : 'Password baru (kosongkan jika tetap)'}</span><input class="input" name="password" type="text" autocomplete="new-password"></label>
+      <label class="switch field-full"><input type="checkbox" name="aktif" ${u?.aktif === false ? '' : 'checked'} ${me ? 'disabled' : ''}><span></span><div>Akun aktif<small class="muted">Akun nonaktif tidak bisa login & mengirim data.</small></div></label></form>`,
+    actions,
+  });
+  if (!res) return;
+  try {
+    if (res === 'delete') {
+      if (!(await confirmDialog('Hapus akun?', `Akun <b>@${esc(u.username)}</b> akan dihapus. Laporan yang pernah dibuat tidak ikut terhapus.`, 'Hapus', true))) return;
+      usersCache = (await server.call(settings, 'deleteUser', { username: u.username })).users;
+    } else {
+      if (me) { res.role = 'admin'; res.aktif = true; }
+      usersCache = (await server.call(settings, 'saveUser', { user: res, isNew })).users;
+      toast(isNew ? `Akun @${res.username} dibuat` : 'Akun diperbarui', 'success');
+      if (me) await setSession({ ...session, user: { ...session.user, nama: res.nama } });
+    }
+    renderUsers(el);
+  } catch (e) { toast(e.message, 'error', 6000); }
+}
+
 /* ---------------- Start ---------------- */
 async function init() {
   await loadSettings();
   await seedJenis();
+  server.onAuthError = async (msg) => { await setSession(null); showLogin(msg); };
+  const saved = await db.meta('session');
+  if (saved?.token) await setSession(saved); else applyRole();
+  $$('[data-logout]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); $('#more-sheet').classList.remove('open'); logout(); }; });
+  $$('[data-password]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); $('#more-sheet').classList.remove('open'); changePasswordFlow(); }; });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
   window.addEventListener('hashchange', route);
   window.addEventListener('online', () => { updateSyncBadge(); toast('Kembali online', 'success'); if (settings.autoSync) runSync(); });
@@ -1067,7 +1216,8 @@ async function init() {
     }).catch(() => {});
   }
   await route();
-  if (settings.autoSync && navigator.onLine) runSync();
+  if (!session && !location.hash.startsWith('#/setup')) showLogin();
+  else if (settings.autoSync && navigator.onLine) runSync();
   setInterval(() => { if (settings.autoSync && navigator.onLine && server.isConfigured(settings)) runSync(); }, 3 * 60 * 1000);
   // Saat aplikasi dibuka kembali (pindah dari aplikasi lain), ambil data terbaru
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine && server.isConfigured(settings)) scheduleSync(); });

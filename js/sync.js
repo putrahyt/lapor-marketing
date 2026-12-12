@@ -52,7 +52,7 @@ export async function syncAll(settings, { onProgress } = {}) {
       } catch (e) {
         if (e.code === 'OFFLINE') break;
         f.status = 'error'; f.error = e.message; await db.put('files', f); failed++; lastError = e.message;
-        if (/kode akses|URL server|menghubungi server/i.test(e.message)) break; // masalah koneksi/pengaturan: hentikan
+        if (e.code === 'AUTH' || /login|URL server|menghubungi server/i.test(e.message)) break; // masalah koneksi/pengaturan: hentikan
       }
       done++;
     }
