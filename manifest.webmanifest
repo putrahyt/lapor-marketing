@@ -1,0 +1,21 @@
+{
+  "name": "Laporan Kegiatan Marketing",
+  "short_name": "Lapor Marketing",
+  "description": "Input laporan kunjungan marketing, dokumentasi ke Google Drive, rekap & export Excel. Bisa dipakai offline.",
+  "start_url": "./#/dashboard",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f4f6fb",
+  "theme_color": "#1d4ed8",
+  "lang": "id",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Input Laporan", "url": "./#/input", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Riwayat Laporan", "url": "./#/riwayat", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
