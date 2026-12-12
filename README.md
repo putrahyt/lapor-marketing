@@ -1,6 +1,6 @@
 # Lapor Marketing: Aplikasi Laporan Kegiatan Marketing
 
-Aplikasi web (PWA) untuk mencatat kegiatan marketing ke **Sekolah, Dinas, Perusahaan, Cafe, dan Kegiatan Promosi**, ditambah **Data Mahasiswa Baru**. Kolom dan menunya mengikuti file *Laporan Kegiatan Marketing 2026.xlsx*.
+Aplikasi web (PWA) untuk mencatat kegiatan marketing ke **Sekolah, Dinas, Perusahaan, Cafe, dan Kegiatan Promosi**. Kolom dan menunya mengikuti file *Laporan Kegiatan Marketing 2026.xlsx*.
 
 - Bisa dibuka di laptop dan HP (responsive), dan bisa dipasang seperti aplikasi ("Install / Tambah ke Layar Utama").
 - **Bisa offline.** Laporan dan foto disimpan di perangkat. Setelah online lagi, foto diunggah otomatis ke Google Drive.

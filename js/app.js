@@ -95,7 +95,6 @@ const ROUTES = {
   riwayat: { title: 'Riwayat Laporan', render: viewRiwayat },
   laporan: { title: 'Detail Laporan', render: viewDetail },
   rekap: { title: 'Rekap & Export', render: viewRekap },
-  mahasiswa: { title: 'Data Mahasiswa Baru', render: viewMahasiswa },
   pengaturan: { title: 'Pengaturan', render: viewSettings },
   jenis: { title: 'Jenis Kegiatan', render: viewJenis },
   setup: { title: 'Pengaturan Otomatis', render: viewSetup },
@@ -138,8 +137,6 @@ async function viewDashboard(el) {
   const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const thisMonth = reports.filter((r) => r.tanggal?.startsWith(ym)).length;
   const pend = files.filter((f) => f.status !== 'uploaded').length;
-  const mhsYear = mhs.filter((m) => m.tahun === y).reduce((a, m) => a + (m.jumlah || 0), 0) || mhs.reduce((a, m) => a + (m.jumlah || 0), 0);
-  const mhsLabel = mhs.some((m) => m.tahun === y) ? `Mahasiswa baru ${y}` : 'Mahasiswa baru (semua data)';
 
   const perMonth = BULAN.map((b, i) => ({ b, n: inYear.filter((r) => +r.tanggal.slice(5, 7) === i + 1).length }));
   const maxM = Math.max(1, ...perMonth.map((m) => m.n));
@@ -175,7 +172,7 @@ async function viewDashboard(el) {
       <div class="stat"><span class="stat-label">${icon('calendar')}Total kegiatan ${y}</span><b class="stat-val">${inYear.length}</b></div>
       <div class="stat"><span class="stat-label">${icon('chart')}Bulan ini</span><b class="stat-val">${thisMonth}</b></div>
       <div class="stat"><span class="stat-label">${icon('cloudUp')}Menunggu upload</span><b class="stat-val">${pend}</b></div>
-      <a class="stat" href="#/mahasiswa"><span class="stat-label">${icon('users')}${mhsLabel}</span><b class="stat-val">${mhsYear}</b></a>
+      <div class="stat"><span class="stat-label">${icon('pin')}Instansi dikunjungi ${y}</span><b class="stat-val">${new Set(inYear.map((r) => r.kategori + '|' + (r.nama || '').trim().toLowerCase())).size}</b></div>
     </div>
     <h3 class="section-title">Kategori kunjungan ${y}</h3>
     <div class="cat-grid">
@@ -612,8 +609,8 @@ async function viewRekap(el) {
   $('#r-tahun', el).onchange = upd; $('#r-bulan', el).onchange = upd;
   $('#x-import', el).onclick = importExcelFlow;
   $('#x-excel', el).onclick = () => {
-    if (!inPeriod.length && !mhs.length) return toast('Tidak ada data pada periode ini', 'error');
-    exportWorkbook({ reports: inPeriod, files, mahasiswa: mhs.filter((x) => !y || String(x.tahun) === y || !m), periodLabel: period, filename: `Laporan Kegiatan Marketing ${period.replace('Periode ', '')}.xlsx` });
+    if (!inPeriod.length) return toast('Tidak ada data pada periode ini', 'error');
+    exportWorkbook({ reports: inPeriod, files, mahasiswa: [], periodLabel: period, filename: `Laporan Kegiatan Marketing ${period.replace('Periode ', '')}.xlsx` });
     toast('File Excel diunduh', 'success');
   };
   $('#x-print', el).onclick = () => printReport(inPeriod, period);
@@ -728,7 +725,7 @@ async function importExcelFlow() {
     const file = input.files[0];
     if (!file) return;
     let sheets;
-    try { sheets = await readWorkbook(file); } catch (e) { return toast('File tidak bisa dibaca: ' + e.message, 'error'); }
+    try { sheets = (await readWorkbook(file)).filter((x) => x.type !== 'mahasiswa'); } catch (e) { return toast('File tidak bisa dibaca: ' + e.message, 'error'); }
     if (!sheets.length) return toast('Tidak ditemukan sheet yang sesuai format laporan', 'error');
     const existing = await db.all('reports');
     const keys = new Set(existing.map(reportKey));
@@ -760,7 +757,7 @@ async function importExcelFlow() {
       }
     }
     navigator.storage?.persist?.();
-    toast(`Impor selesai: ${nR} laporan, ${nM} data mahasiswa${skip ? `, ${skip} duplikat dilewati` : ''}`, 'success', 5000);
+    toast(`Impor selesai: ${nR} laporan${skip ? `, ${skip} duplikat dilewati` : ''}`, 'success', 5000);
     route();
     scheduleSync();
   };
@@ -949,7 +946,7 @@ async function viewSettings(el) {
 
     <section class="card">
       <h3 class="card-title">${icon('database')}Data & cadangan</h3>
-      <p class="muted small">Data tersimpan di browser perangkat ini: ${counts.r} laporan, ${counts.f} file, ${counts.m} data mahasiswa${est ? ` · memakai ${fmtSize(est.usage || 0)} dari ${fmtSize(est.quota || 0)}` : ''}${persisted ? ' · penyimpanan permanen aktif' : ''}.
+      <p class="muted small">Data tersimpan di browser perangkat ini: ${counts.r} laporan, ${counts.f} file${est ? ` · memakai ${fmtSize(est.usage || 0)} dari ${fmtSize(est.quota || 0)}` : ''}${persisted ? ' · penyimpanan permanen aktif' : ''}.
       Data juga tersimpan di Google Spreadsheet saat sinkron. Cadangan file .json tetap bisa dibuat untuk berjaga-jaga.</p>
       <div class="row gap wrap">
         <button class="btn btn-ghost" id="d-import">${icon('upload')}Impor Excel</button>
