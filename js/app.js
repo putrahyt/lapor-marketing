@@ -1101,12 +1101,10 @@ function showLogin(msg = '') {
       <label class="field"><span>Password</span><input class="input" name="password" type="password" autocomplete="current-password" required></label>
       <label class="field server-field" ${needServer ? '' : 'hidden'}><span>Alamat server (dari admin)</span><input class="input mono" name="serverUrl" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(settings.serverUrl)}"></label>
       <button class="btn btn-primary btn-block" id="login-btn">Masuk</button>
-      ${needServer ? '' : '<button type="button" class="link small" id="login-server">Ganti alamat server</button>'}
       ${!navigator.onLine ? '<p class="small muted">Sedang offline. Bisa masuk jika akun ini pernah login di perangkat ini.</p>' : ''}
     </form>`;
   box.hidden = false;
   document.body.classList.add('locked');
-  $('#login-server', box)?.addEventListener('click', () => { $('.server-field', box).hidden = false; });
   setTimeout(() => $('[name=username]', box).focus(), 50);
   $('#login-form', box).onsubmit = async (e) => {
     e.preventDefault();

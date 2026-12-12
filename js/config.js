@@ -1,5 +1,5 @@
 // Struktur kategori & field mengikuti file "Laporan Kegiatan Marketing 2026.xlsx"
-export const APP_VERSION = '2.2.0';
+export const APP_VERSION = '2.2.1';
 
 // Field umum yang dipakai semua kategori (urutan = urutan kolom di Excel)
 // key: nama properti di database, label: judul kolom/field
