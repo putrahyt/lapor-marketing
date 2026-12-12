@@ -446,3 +446,8 @@ body.locked .app { visibility: hidden; }
 .btn-block { width: 100%; justify-content: center; }
 .login-card .link { align-self: center; background: none; border: 0; color: var(--primary-ink); cursor: pointer; }
 .field[hidden] { display: none; }
+.login-err { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: #fee2e2; color: #b91c1c; font-size: 13.5px; font-weight: 600; border: 1px solid #fecaca; }
+.login-err[hidden] { display: none; }
+.login-err .ic { flex: none; width: 18px; height: 18px; }
+.login-card.shake { animation: shake .4s; }
+@keyframes shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }

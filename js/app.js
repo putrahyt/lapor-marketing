@@ -1100,12 +1100,22 @@ function showLogin(msg = '') {
       <label class="field"><span>Username</span><input class="input" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
       <label class="field"><span>Password</span><input class="input" name="password" type="password" autocomplete="current-password" required></label>
       <label class="field server-field" ${needServer ? '' : 'hidden'}><span>Alamat server (dari admin)</span><input class="input mono" name="serverUrl" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(settings.serverUrl)}"></label>
+      <div class="login-err" role="alert" hidden>${icon('alert')}<span></span></div>
       <button class="btn btn-primary btn-block" id="login-btn">Masuk</button>
       ${!navigator.onLine ? '<p class="small muted">Sedang offline. Bisa masuk jika akun ini pernah login di perangkat ini.</p>' : ''}
     </form>`;
   box.hidden = false;
   document.body.classList.add('locked');
   setTimeout(() => $('[name=username]', box).focus(), 50);
+  const errBox = $('.login-err', box);
+  const fail = (msg, wrongCred) => {
+    const btn = $('#login-btn', box); btn.disabled = false; btn.textContent = 'Masuk';
+    $('span', errBox).textContent = msg; errBox.hidden = false;
+    const card = $('.login-card', box); card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
+    if (wrongCred) { $$('[name=username],[name=password]', box).forEach((i) => i.classList.add('is-invalid')); const pw = $('[name=password]', box); pw.value = ''; pw.focus(); }
+    navigator.vibrate?.(150);
+  };
+  $$('input', box).forEach((i) => i.addEventListener('input', () => { errBox.hidden = true; $$('.is-invalid', box).forEach((x) => x.classList.remove('is-invalid')); }));
   $('#login-form', box).onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target; const btn = $('#login-btn', box);
@@ -1131,12 +1141,11 @@ function showLogin(msg = '') {
       if (err.code === 'OFFLINE' || err.code === 'NET') {
         const s = await offlineLogin(username, pw);
         if (s) return done(s, true);
-        btn.disabled = false; btn.textContent = 'Masuk';
-        return toast(s === false ? 'Password salah' : 'Sedang offline. Akun ini belum pernah login di perangkat ini, jadi perlu internet untuk login pertama.', 'error', 7000);
+        return s === false ? fail('Username atau password salah. Periksa lagi lalu coba ulang.', true)
+          : fail(err.code === 'NET' ? 'Tidak bisa menghubungi server. Periksa internet lalu coba lagi.' : 'Sedang offline. Akun ini belum pernah login di perangkat ini, jadi login pertama butuh internet.');
       }
-      if (err.code === 'AUTH') await dropOfflineCred(username);
-      btn.disabled = false; btn.textContent = 'Masuk';
-      toast(err.message, 'error', 6000);
+      if (err.code === 'AUTH') { await dropOfflineCred(username); return fail(/salah/i.test(err.message) ? 'Username atau password salah. Periksa lagi lalu coba ulang.' : err.message, true); }
+      fail(err.message);
     }
   };
 }

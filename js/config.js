@@ -1,5 +1,5 @@
 // Struktur kategori & field mengikuti file "Laporan Kegiatan Marketing 2026.xlsx"
-export const APP_VERSION = '2.2.1';
+export const APP_VERSION = '2.3.0';
 
 // Field umum yang dipakai semua kategori (urutan = urutan kolom di Excel)
 // key: nama properti di database, label: judul kolom/field
@@ -72,7 +72,7 @@ export const BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'J
   'September', 'Oktober', 'November', 'Desember'];
 
 // (Opsional) Isi SERVER_URL setelah server Apps Script dipasang, agar petugas tidak perlu memasukkan alamat server saat login.
-export const SERVER_URL = '';
+export const SERVER_URL = 'https://script.google.com/macros/s/AKfycbzY0gAP3qJ2TGe_EvY1JHO9lzG-yr5BxRbC0N4Ks4EbC7OUmF3dAJlUMy_wx0K0qoUe/exec';
 
 export const DEFAULT_SETTINGS = {
   serverUrl: SERVER_URL,
