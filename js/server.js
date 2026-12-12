@@ -18,7 +18,7 @@ export const server = {
         body: JSON.stringify({ ...payload, action, token: this.token }),
       });
     } catch (e) {
-      throw new Error('Tidak bisa menghubungi server. Periksa internet atau URL server.');
+      throw Object.assign(new Error('Tidak bisa menghubungi server. Periksa internet atau URL server.'), { code: 'NET' });
     }
     const txt = await res.text();
     let out;

@@ -1051,6 +1051,30 @@ const isAdmin = () => session?.user?.role === 'admin';
 const petugasName = () => session?.user?.nama || settings.petugas || '';
 const ADMIN_ROUTES = ['pengaturan', 'jenis'];
 
+/* Login offline: simpan sidik password (PBKDF2) di perangkat yang pernah login online */
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+async function pwHash(pw, salt) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+  return b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 150000, hash: 'SHA-256' }, key, 256));
+}
+async function saveOfflineCred(username, pw, s) {
+  try {
+    const all = (await db.meta('offlineCreds')) || {};
+    const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+    all[username] = { salt, hash: await pwHash(pw, salt), token: s.token, user: s.user, at: Date.now() };
+    await db.setMeta('offlineCreds', all);
+  } catch (e) { console.warn('offline cred', e); }
+}
+async function dropOfflineCred(username) {
+  const all = (await db.meta('offlineCreds')) || {};
+  if (username && all[username]) { delete all[username]; await db.setMeta('offlineCreds', all); }
+}
+async function offlineLogin(username, pw) {
+  const c = ((await db.meta('offlineCreds')) || {})[username];
+  if (!c || Date.now() - c.at > 90 * 864e5) return null;
+  return (await pwHash(pw, c.salt)) === c.hash ? { token: c.token, user: c.user } : false;
+}
+
 async function setSession(s) {
   session = s;
   server.token = s?.token || '';
@@ -1078,7 +1102,7 @@ function showLogin(msg = '') {
       <label class="field server-field" ${needServer ? '' : 'hidden'}><span>Alamat server (dari admin)</span><input class="input mono" name="serverUrl" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(settings.serverUrl)}"></label>
       <button class="btn btn-primary btn-block" id="login-btn">Masuk</button>
       ${needServer ? '' : '<button type="button" class="link small" id="login-server">Ganti alamat server</button>'}
-      ${!navigator.onLine ? '<p class="small danger-text">Sedang offline. Login pertama kali butuh internet.</p>' : ''}
+      ${!navigator.onLine ? '<p class="small muted">Sedang offline. Bisa masuk jika akun ini pernah login di perangkat ini.</p>' : ''}
     </form>`;
   box.hidden = false;
   document.body.classList.add('locked');
@@ -1091,15 +1115,28 @@ function showLogin(msg = '') {
     if (!url) return invalid(f.serverUrl, 'Isi alamat server dari admin');
     if (url !== settings.serverUrl) await saveSettings({ serverUrl: url });
     btn.disabled = true; btn.textContent = 'Memeriksa…';
-    try {
-      const r = await server.call(settings, 'login', { username: f.username.value.trim(), password: f.password.value });
-      await setSession({ token: r.token, user: r.user });
+    const username = f.username.value.trim().toLowerCase(); const pw = f.password.value;
+    const done = async (s, offline) => {
+      await setSession(s);
       box.hidden = true; box.innerHTML = '';
       document.body.classList.remove('locked');
-      toast(`Selamat datang, ${r.user.nama}`, 'success');
+      toast(offline ? `Masuk offline sebagai ${s.user.nama}. Data dikirim saat online.` : `Selamat datang, ${s.user.nama}`, 'success', offline ? 5000 : 3000);
       await route();
-      runSync();
+      if (!offline) runSync();
+    };
+    try {
+      const r = await server.call(settings, 'login', { username, password: pw });
+      const s = { token: r.token, user: r.user };
+      await saveOfflineCred(username, pw, s);
+      await done(s, false);
     } catch (err) {
+      if (err.code === 'OFFLINE' || err.code === 'NET') {
+        const s = await offlineLogin(username, pw);
+        if (s) return done(s, true);
+        btn.disabled = false; btn.textContent = 'Masuk';
+        return toast(s === false ? 'Password salah' : 'Sedang offline. Akun ini belum pernah login di perangkat ini, jadi perlu internet untuk login pertama.', 'error', 7000);
+      }
+      if (err.code === 'AUTH') await dropOfflineCred(username);
       btn.disabled = false; btn.textContent = 'Masuk';
       toast(err.message, 'error', 6000);
     }
@@ -1108,7 +1145,7 @@ function showLogin(msg = '') {
 
 async function logout() {
   const n = (await pendingCount()) + (await pendingData());
-  if (!(await confirmDialog('Keluar dari akun?', n ? `Masih ada <b>${n} perubahan</b> yang belum terkirim. Perubahan tetap tersimpan di perangkat ini dan terkirim setelah login lagi.` : 'Anda perlu login lagi untuk memakai aplikasi.', 'Keluar', !!n))) return;
+  if (!(await confirmDialog('Keluar dari akun?', n ? `Masih ada <b>${n} perubahan</b> yang belum terkirim. Perubahan tetap tersimpan di perangkat ini dan terkirim setelah login lagi.` : 'Anda perlu login lagi dengan username & password untuk memakai aplikasi.', 'Keluar', !!n))) return;
   await setSession(null);
   showLogin();
 }
@@ -1122,7 +1159,7 @@ async function changePasswordFlow() {
     actions: [{ label: 'Batal', value: null }, { label: 'Simpan', value: (w) => { const f = $('form', w); if (f.neu.value.length < 6) { toast('Password baru minimal 6 karakter', 'error'); return false; } return { oldPassword: f.old.value, newPassword: f.neu.value }; } }],
   });
   if (!res) return;
-  try { await server.call(settings, 'changePassword', res); toast('Password diganti', 'success'); } catch (e) { toast(e.message, 'error', 6000); }
+  try { await server.call(settings, 'changePassword', res); await saveOfflineCred(session.user.username, res.newPassword, session); toast('Password diganti', 'success'); } catch (e) { toast(e.message, 'error', 6000); }
 }
 
 let usersCache = [];
@@ -1189,7 +1226,7 @@ async function editUser(u, el) {
 async function init() {
   await loadSettings();
   await seedJenis();
-  server.onAuthError = async (msg) => { await setSession(null); showLogin(msg); };
+  server.onAuthError = async (msg) => { await dropOfflineCred(session?.user?.username); await setSession(null); showLogin(msg); };
   const saved = await db.meta('session');
   if (saved?.token) await setSession(saved); else applyRole();
   $$('[data-logout]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); $('#more-sheet').classList.remove('open'); logout(); }; });

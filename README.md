@@ -55,6 +55,8 @@ Petugas **tidak perlu login Google**. Semua foto & data dikirim ke Drive akun ma
 8. Klik **Link pengaturan untuk petugas** dan kirim link itu ke petugas lewat WhatsApp, bersama username & password masing-masing. Petugas membuka link, lalu login.
 
 > Lupa password admin? Di editor Apps Script pilih fungsi `resetPasswordAdmin` → **Jalankan / Run**. Password akun `admin` kembali ke `PASSWORD_ADMIN_AWAL`.
+> **Login offline:** perangkat yang pernah login online bisa login lagi tanpa internet (berlaku 90 hari). Login pertama di perangkat baru tetap butuh internet.
+> **Tombol Keluar:** di laptop ada di pojok kiri bawah (ikon panah di samping nama), di HP ada di menu **Lainnya**.
 > Akun petugas yang dinonaktifkan atau dihapus langsung tidak bisa login/mengirim data.
 
 > Jika suatu saat kode `Code.gs` diperbarui: tempel kode baru → **Deploy → Kelola deployment / Manage deployments** → ✏️ → Versi: **Versi baru** → Deploy. URL tetap sama.
