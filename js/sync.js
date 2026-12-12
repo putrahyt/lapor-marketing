@@ -1,7 +1,8 @@
-// Antrean upload dokumentasi: file disimpan dulu di perangkat, lalu diunggah ke Drive saat online
+// Antrean upload dokumentasi: file disimpan dulu di perangkat, lalu diunggah ke Drive marketing saat online
 import { db } from './db.js';
-import { drive } from './drive.js';
+import { server, blobToBase64 } from './server.js';
 
+const MAX_BYTES = 35 * 1024 * 1024; // batas aman ukuran kiriman ke Apps Script
 let running = false;
 const listeners = new Set();
 export const onSyncChange = (fn) => listeners.add(fn);
@@ -13,58 +14,49 @@ export async function pendingCount() {
   return files.length + errs.length;
 }
 
+const reportPayload = (r) => ({ id: r.id, kategori: r.kategori, tanggal: r.tanggal, nama: r.nama, alamat: r.alamat, jenisKegiatan: r.jenisKegiatan, driveFolderId: r.driveFolderId || '' });
+
 export async function syncAll(settings, { onProgress } = {}) {
   if (running) return { skipped: true };
   if (!navigator.onLine) return { offline: true };
-  if (!drive.isConnected(settings)) return { needAuth: true };
+  if (!server.isConfigured(settings)) return { noConfig: true };
   running = true;
   emit({ running: true });
   let uploaded = 0; let failed = 0; let lastError = null;
   try {
-    const pending = [...await db.byIndex('files', 'status', 'pending'), ...await db.byIndex('files', 'status', 'error')];
-    const byReport = new Map();
-    pending.forEach((f) => { if (!byReport.has(f.reportId)) byReport.set(f.reportId, []); byReport.get(f.reportId).push(f); });
-
-    // Laporan yang namanya berubah tapi sudah punya folder → rename folder juga
-    const reports = await db.all('reports');
-    for (const r of reports) if (r.driveFolderId && r.needsFolderSync && !byReport.has(r.id)) byReport.set(r.id, []);
-
-    const total = pending.length; let done = 0;
-    for (const [reportId, files] of byReport) {
-      const r = await db.get('reports', reportId);
-      if (!r) { for (const f of files) await db.del('files', f.id); continue; }
+    const pending = [...await db.byIndex('files', 'status', 'pending'), ...await db.byIndex('files', 'status', 'error')]
+      .filter((f) => f.blob)
+      .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    let done = 0;
+    for (const f of pending) {
+      const r = await db.get('reports', f.reportId);
+      if (!r) { await db.del('files', f.id); continue; }
+      onProgress?.({ done, total: pending.length, name: f.name });
       try {
-        const folder = await drive.ensureReportFolder(r, settings);
-        if (r.driveFolderId !== folder.id || r.driveFolderLink !== folder.webViewLink) r.dirty = true;
-        r.driveFolderId = folder.id;
-        r.driveFolderLink = folder.webViewLink;
-        r.needsFolderSync = false;
-        await db.put('reports', r);
-        for (const f of files) {
-          try {
-            onProgress?.({ done, total, name: f.name });
-            const res = await drive.upload(f.blob, f.name, f.type, folder.id);
-            f.status = 'uploaded'; f.driveId = res.id; f.webViewLink = res.webViewLink; f.error = null;
-            f.uploadedAt = new Date().toISOString();
-            if (settings.deleteLocalAfterUpload) f.blob = null;
-            await db.put('files', f);
-            const cur = await db.get('reports', reportId);
-            if (cur) { cur.jumlahFile = (cur.jumlahFile || 0) + 1; cur.dirty = true; await db.put('reports', cur); }
-            uploaded++;
-          } catch (e) {
-            if (e.code === 'NO_TOKEN') throw e;
-            f.status = 'error'; f.error = e.message; await db.put('files', f); failed++; lastError = e.message;
-          }
-          done++;
+        if (f.blob.size > MAX_BYTES) throw new Error('File terlalu besar (maks. 35 MB). Unggah manual ke folder Drive laporan ini.');
+        const res = await server.call(settings, 'upload', {
+          report: reportPayload(r),
+          file: { name: f.name, type: f.type || f.blob.type, data: await blobToBase64(f.blob) },
+        });
+        f.status = 'uploaded'; f.driveId = res.fileId; f.webViewLink = res.fileUrl; f.error = null;
+        f.uploadedAt = new Date().toISOString();
+        if (settings.deleteLocalAfterUpload) f.blob = null;
+        await db.put('files', f);
+        const cur = await db.get('reports', f.reportId);
+        if (cur) {
+          cur.driveFolderId = res.folderId; cur.driveFolderLink = res.folderUrl;
+          cur.jumlahFile = (cur.jumlahFile || 0) + 1; cur.dirty = true;
+          await db.put('reports', cur);
         }
+        uploaded++;
       } catch (e) {
-        if (e.code === 'NO_TOKEN') throw e;
-        failed += files.length; lastError = e.message;
+        if (e.code === 'OFFLINE') break;
+        f.status = 'error'; f.error = e.message; await db.put('files', f); failed++; lastError = e.message;
+        if (/kode akses|URL server|menghubungi server/i.test(e.message)) break; // masalah koneksi/pengaturan: hentikan
       }
+      done++;
     }
     return { uploaded, failed, lastError };
-  } catch (e) {
-    return { uploaded, failed, lastError: e.message, needAuth: e.code === 'NO_TOKEN' };
   } finally {
     running = false;
     emit({ running: false });

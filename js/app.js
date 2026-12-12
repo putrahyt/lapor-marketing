@@ -1,6 +1,6 @@
-import { CATEGORIES, catById, BULAN, DEFAULT_SETTINGS, APP_VERSION } from './config.js';
+import { CATEGORIES, catById, BULAN, DEFAULT_SETTINGS, APP_VERSION, SERVER_URL, jenisId } from './config.js';
 import { db, uid } from './db.js';
-import { drive, folderIdFromLink } from './drive.js';
+import { server, reportFolderName, makeSetupLink, parseSetup } from './server.js';
 import { syncAll, pendingCount, onSyncChange, isSyncing } from './sync.js';
 import { syncData, isDataSyncing, markDeleted, SPREADSHEET_NAME } from './datasync.js';
 import { readWorkbook, exportWorkbook, reportKey, periodText } from './excel.js';
@@ -12,7 +12,7 @@ const view = () => $('#view');
 const objectUrls = [];
 
 /* ---------------- Utilitas data ---------------- */
-async function loadSettings() { settings = { ...DEFAULT_SETTINGS, ...(await db.meta('settings', {})) }; applyTheme(); }
+async function loadSettings() { settings = { ...DEFAULT_SETTINGS, ...(await db.meta('settings', {})) }; if (!settings.serverUrl) settings.serverUrl = SERVER_URL; applyTheme(); }
 async function saveSettings(patch) { settings = { ...settings, ...patch }; await db.setMeta('settings', settings); applyTheme(); }
 function applyTheme() {
   const t = settings.theme === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : settings.theme;
@@ -40,36 +40,26 @@ const go = (h) => { location.hash = h; };
 // Satu tombol sinkron: (1) unggah foto dokumentasi, (2) kirim & tarik data laporan lewat Google Sheets
 let syncBusy = false;
 async function pendingData() {
-  const [r, m, t] = await Promise.all([db.all('reports'), db.all('mahasiswa'), db.meta('tombstones', [])]);
-  return r.filter((x) => x.dirty).length + m.filter((x) => x.dirty).length + t.length;
+  const [r, m, j, t] = await Promise.all([db.all('reports'), db.all('mahasiswa'), db.all('jenis'), db.meta('tombstones', [])]);
+  return r.filter((x) => x.dirty).length + m.filter((x) => x.dirty).length + j.filter((x) => x.dirty).length + t.length;
 }
 async function runSync({ interactive = false } = {}) {
   if (syncBusy) return;
-  if (!settings.clientId) { if (interactive) { toast('Isi Google Client ID dulu di Pengaturan', 'error'); go('#/pengaturan'); } return; }
+  if (!server.isConfigured(settings)) { if (interactive) { toast('Koneksi ke Drive marketing belum diatur. Isi di Pengaturan.', 'error'); go('#/pengaturan'); } return; }
   if (!navigator.onLine) { if (interactive) toast('Sedang offline. Data & foto dikirim otomatis saat online.', 'info'); return; }
-  if (!drive.isConnected(settings)) {
-    if (!interactive) return updateSyncBadge();
-    try { await drive.connect(settings.clientId, { team: settings.teamMode }); } catch (e) { toast(e.message, 'error'); return; }
-  }
   syncBusy = true;
   try {
     setSyncText('Menyinkronkan…');
-    const res = await syncAll(settings, { onProgress: ({ done, total, name }) => setSyncText(`Mengunggah ${done + 1}/${total}: ${name}`) });
-    if (res.needAuth) {
-      if (!interactive) return;
-      await drive.connect(settings.clientId, { team: settings.teamMode });
-      syncBusy = false;
-      return runSync();
-    }
+    const res = await syncAll(settings, { onProgress: ({ done, total, name }) => setSyncText(`Mengunggah foto ${done + 1}/${total}: ${name}`) });
     if (res.uploaded) toast(`${res.uploaded} file terunggah ke Google Drive`, 'success');
     if (res.failed) toast(`${res.failed} file gagal: ${res.lastError}`, 'error', 6000);
     setSyncText('Menyinkronkan data laporan…');
     const d = await syncData(settings);
     if (d.error) toast('Sinkron data gagal: ' + d.error, 'error', 7000);
-    else if (interactive) toast(`Sinkron selesai${d.pulled ? ` · ${d.pulled} data diperbarui dari perangkat lain` : ''}`, 'success');
+    else if (interactive) toast(`Sinkron selesai${d.pulled ? ` · ${d.pulled} data diperbarui` : ''}`, 'success');
     else if (d.pulled || d.removed) toast(`${d.pulled + d.removed} data diperbarui dari perangkat lain`, 'success');
     const name = (location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]) || 'dashboard';
-    if ((res.uploaded || d.pulled || d.removed) && !['input', 'edit'].includes(name)) route();
+    if (!d.error && (res.uploaded || d.pulled || d.removed || name === 'jenis' || name === 'pengaturan') && !['input', 'edit'].includes(name)) route();
   } catch (e) {
     toast(e.message, 'error', 6000);
   } finally {
@@ -90,11 +80,10 @@ async function updateSyncBadge() {
   const lastTxt = last ? ` · ${new Date(last).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}` : '';
   let txt;
   if (!online) txt = n ? `Offline · ${n} perubahan menunggu` : 'Offline · data aman di perangkat';
-  else if (!settings.clientId) txt = 'Google Drive belum diatur';
-  else if (!drive.isConnected(settings)) txt = n ? `${n} perubahan menunggu · ketuk untuk sinkron` : 'Ketuk untuk sinkron dengan Google';
+  else if (!server.isConfigured(settings)) txt = 'Koneksi Drive belum diatur';
   else txt = n ? `${n} perubahan menunggu sinkron` : `Tersinkron${lastTxt}`;
   setSyncText(txt);
-  $$('.sync-dot').forEach((el) => { el.dataset.state = !online ? 'off' : n ? 'warn' : drive.isConnected(settings) ? 'ok' : 'idle'; });
+  $$('.sync-dot').forEach((el) => { el.dataset.state = !online ? 'off' : n ? 'warn' : server.isConfigured(settings) ? 'ok' : 'idle'; });
 }
 onSyncChange(updateSyncBadge);
 
@@ -108,6 +97,8 @@ const ROUTES = {
   rekap: { title: 'Rekap & Export', render: viewRekap },
   mahasiswa: { title: 'Data Mahasiswa Baru', render: viewMahasiswa },
   pengaturan: { title: 'Pengaturan', render: viewSettings },
+  jenis: { title: 'Jenis Kegiatan', render: viewJenis },
+  setup: { title: 'Pengaturan Otomatis', render: viewSetup },
 };
 
 async function route() {
@@ -120,7 +111,7 @@ async function route() {
   $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === name || (name === 'edit' && a.dataset.nav === 'input') || (name === 'laporan' && a.dataset.nav === 'riwayat')));
   $('#page-title').textContent = r.title;
   document.title = `${r.title} · Laporan Marketing`;
-  $('#back-btn').hidden = !['laporan', 'edit'].includes(name);
+  $('#back-btn').hidden = !['laporan', 'edit', 'jenis'].includes(name);
   try {
     await r.render(view(), path[1]);
   } catch (e) {
@@ -158,8 +149,8 @@ async function viewDashboard(el) {
   if (!reports.length) {
     banner = `<div class="banner banner-info">${icon('database')}<div><b>Belum ada data.</b> Mulai input laporan baru, atau impor data dari file Excel “Laporan Kegiatan Marketing 2026.xlsx”.</div>
       <div class="banner-act"><button class="btn btn-sm btn-primary" id="dash-import">${icon('upload')}Impor Excel</button></div></div>`;
-  } else if (!settings.clientId) {
-    banner = `<div class="banner banner-warn">${icon('alert')}<div><b>Google Drive belum diatur.</b> Dokumentasi tetap tersimpan di perangkat dan akan diunggah setelah Client ID diisi.</div>
+  } else if (!server.isConfigured(settings)) {
+    banner = `<div class="banner banner-warn">${icon('alert')}<div><b>Koneksi ke Google Drive marketing belum diatur.</b> Laporan & foto tetap tersimpan di perangkat dan dikirim setelah koneksi diisi.</div>
       <div class="banner-act"><a class="btn btn-sm" href="#/pengaturan">Atur sekarang</a></div></div>`;
   } else if (pend && navigator.onLine) {
     banner = `<div class="banner banner-warn">${icon('cloudUp')}<div><b>${pend} file dokumentasi</b> belum diunggah ke Google Drive.</div>
@@ -257,6 +248,7 @@ function bindTips(root) {
 /* ---------------- Form input / edit ---------------- */
 async function viewForm(el, id) {
   const reports = await db.all('reports');
+  const jenisList = await db.all('jenis');
   let r = id ? await db.get('reports', id) : null;
   if (id && !r) { el.innerHTML = `<div class="empty">${icon('alert')}<p>Laporan tidak ditemukan.</p></div>`; return; }
   const existingFiles = id ? await db.byIndex('files', 'reportId', id) : [];
@@ -269,7 +261,8 @@ async function viewForm(el, id) {
     const same = reports.filter((x) => x.kategori === c.id);
     const uniq = (arr) => [...new Set(arr.filter(Boolean).map((s) => s.trim()))].sort();
     $('#dl-nama', el).innerHTML = uniq(same.map((x) => x.nama)).map((v) => `<option value="${esc(v)}">`).join('');
-    $('#dl-jenis', el).innerHTML = uniq([...c.jenis, ...same.map((x) => x.jenisKegiatan)]).map((v) => `<option value="${esc(v)}">`).join('');
+    $('#dl-jenis', el).innerHTML = jenisFor(jenisList, c.id).map((j) => `<option value="${esc(j.nama)}">`).join('');
+    $('#kelola-jenis', el).href = `#/jenis?kategori=${c.id}`;
     $('#dl-wilayah', el).innerHTML = uniq(reports.map((x) => x.wilayah)).map((v) => `<option value="${esc(v)}">`).join('');
     $('#lbl-nama', el).textContent = c.nameLabel;
     $('#lbl-kontak', el).textContent = c.contactLabel;
@@ -295,7 +288,7 @@ async function viewForm(el, id) {
           <label class="field field-full"><span>Alamat</span><textarea class="input" name="alamat" rows="2">${esc(r.alamat)}</textarea></label>
           <label class="field"><span id="lbl-kontak">Nama yang Ditemui</span><input class="input" name="kontak" value="${esc(r.kontak)}"></label>
           <label class="field"><span>No HP</span><input class="input" type="tel" name="noHp" inputmode="tel" placeholder="08xxxxxxxxxx" value="${esc(r.noHp)}"></label>
-          <label class="field field-full"><span>Jenis Kegiatan <i>*</i></span><input class="input" name="jenisKegiatan" list="dl-jenis" required placeholder="Pilih atau ketik jenis kegiatan" value="${esc(r.jenisKegiatan)}"></label>
+          <label class="field field-full"><span class="row" style="justify-content:space-between">Jenis Kegiatan <i>*</i><a class="link small" id="kelola-jenis" href="#/jenis">${icon('edit')}Kelola daftar</a></span><input class="input" name="jenisKegiatan" list="dl-jenis" required placeholder="Pilih atau ketik jenis kegiatan" value="${esc(r.jenisKegiatan)}"></label>
           <div id="extra-fields" class="field-full fields-inner"></div>
           <label class="field"><span>Petugas</span><input class="input" name="petugas" value="${esc(r.petugas)}"></label>
           <div class="field"><span>Lokasi GPS</span>
@@ -391,6 +384,11 @@ async function viewForm(el, id) {
       if (d.jumlahMahasiswa !== undefined) rec.jumlahMahasiswa = d.jumlahMahasiswa === '' ? null : +d.jumlahMahasiswa;
       if (r.id && rec.driveFolderId && (r.nama !== rec.nama || r.tanggal !== rec.tanggal || r.jenisKegiatan !== rec.jenisKegiatan)) rec.needsFolderSync = true;
       await db.put('reports', rec);
+      // Jenis kegiatan baru yang diketik langsung otomatis masuk ke daftar
+      if (!jenisList.some((j) => j.kategori === rec.kategori && norm(j.nama) === norm(rec.jenisKegiatan))) {
+        await db.put('jenis', { id: jenisId(rec.kategori, rec.jenisKegiatan) + '-' + uid().slice(-4), kategori: rec.kategori, nama: rec.jenisKegiatan, urutan: jenisFor(jenisList, rec.kategori).length + 1, updatedAt: now, dirty: true });
+        toast(`“${rec.jenisKegiatan}” ditambahkan ke daftar jenis kegiatan`);
+      }
       for (const fid of removed) await db.del('files', fid);
       const seq0 = existingFiles.length - removed.size;
       for (let i = 0; i < newFiles.length; i++) {
@@ -528,7 +526,7 @@ async function viewDetail(el, id) {
       </section>
       <section class="card">
         <div class="card-head"><h3>Dokumentasi</h3><span class="pill pill-${st.cls}">${icon(st.ic)}${st.label}</span></div>
-        ${r.driveFolderLink ? `<a class="drive-link" target="_blank" rel="noopener" href="${esc(r.driveFolderLink)}">${icon('folder')}<span><b>Folder Google Drive laporan ini</b><small>${esc(drive.reportFolderName(r))}</small></span>${icon('chevron')}</a>` : ''}
+        ${r.driveFolderLink ? `<a class="drive-link" target="_blank" rel="noopener" href="${esc(r.driveFolderLink)}">${icon('folder')}<span><b>Folder Google Drive laporan ini</b><small>${esc(reportFolderName(r))}</small></span>${icon('chevron')}</a>` : ''}
         ${r.dokumentasiLink ? `<a class="drive-link" target="_blank" rel="noopener" href="${esc(r.dokumentasiLink)}">${icon('link')}<span><b>Link dokumentasi</b><small class="truncate">${esc(r.dokumentasiLink)}</small></span>${icon('chevron')}</a>` : ''}
         <div class="gallery">
           ${files.map((f) => {
@@ -764,13 +762,130 @@ async function importExcelFlow() {
   input.click();
 }
 
+/* ---------------- Jenis kegiatan ---------------- */
+const norm = (x) => String(x ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+function jenisFor(list, kategori) {
+  return list.filter((j) => j.kategori === kategori)
+    .sort((a, b) => (a.urutan ?? 999) - (b.urutan ?? 999) || String(a.nama).localeCompare(String(b.nama)));
+}
+async function seedJenis() {
+  if ((await db.all('jenis')).length) return;
+  const now = new Date().toISOString();
+  const seeds = [];
+  CATEGORIES.forEach((c) => c.jenis.forEach((nama, i) => seeds.push({ id: jenisId(c.id, nama), kategori: c.id, nama, urutan: i + 1, updatedAt: now, seed: true })));
+  await db.putMany('jenis', seeds);
+}
+
+async function viewJenis(el) {
+  const kat = qs().get('kategori') || 'sekolah';
+  const c = catById(kat);
+  const [all, reports] = await Promise.all([db.all('jenis'), db.all('reports')]);
+  const list = jenisFor(all, c.id);
+  const usage = (nama) => reports.filter((r) => r.kategori === c.id && norm(r.jenisKegiatan) === norm(nama)).length;
+  // Jenis yang dipakai di laporan tapi belum ada di daftar
+  const extra = [...new Set(reports.filter((r) => r.kategori === c.id && r.jenisKegiatan && !list.some((j) => norm(j.nama) === norm(r.jenisKegiatan))).map((r) => r.jenisKegiatan.trim()))];
+
+  el.innerHTML = `
+    <div class="form">
+    <section class="card">
+      <h3 class="card-title">Kategori</h3>
+      <div class="seg" role="radiogroup" aria-label="Kategori">
+        ${CATEGORIES.map((x) => `<label class="seg-item"><input type="radio" name="jk" value="${x.id}" ${x.id === c.id ? 'checked' : ''}><span>${icon(x.icon)}${x.label}</span></label>`).join('')}
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h3>Jenis kegiatan ${esc(c.label)}</h3><span class="muted small">${list.length} pilihan</span></div>
+      <form id="j-add" class="row gap" autocomplete="off">
+        <input class="input" name="nama" placeholder="Tambah jenis kegiatan baru…" aria-label="Jenis kegiatan baru">
+        <button class="btn btn-primary">${icon('plus')}Tambah</button>
+      </form>
+      <div class="list mt" id="j-list">
+        ${list.map((j, i) => `<div class="item jenis-item" data-id="${j.id}">
+          <span class="item-main"><span class="item-title">${esc(j.nama)}</span><span class="item-sub">Dipakai di ${usage(j.nama)} laporan${j.dirty ? ' · belum tersinkron' : ''}</span></span>
+          <span class="row">
+            <button class="icon-btn" data-act="up" aria-label="Naikkan" ${i === 0 ? 'disabled' : ''}>${icon('back', 'rot90')}</button>
+            <button class="icon-btn" data-act="edit" aria-label="Ganti nama">${icon('edit')}</button>
+            <button class="icon-btn danger-text" data-act="del" aria-label="Hapus">${icon('trash')}</button>
+          </span></div>`).join('') || '<p class="muted">Belum ada jenis kegiatan.</p>'}
+      </div>
+      ${extra.length ? `<div class="banner banner-info mt">${icon('list')}<div><b>Dipakai di laporan tapi belum ada di daftar:</b> ${extra.map(esc).join(', ')}</div>
+        <div class="banner-act"><button class="btn btn-sm" id="j-import">Masukkan ke daftar</button></div></div>` : ''}
+    </section>
+    </div>`;
+
+  const now = () => new Date().toISOString();
+  $$('[name=jk]', el).forEach((r) => { r.onchange = () => go(`#/jenis?kategori=${r.value}`); });
+  $('#j-add', el).onsubmit = async (e) => {
+    e.preventDefault();
+    const nama = e.target.nama.value.trim();
+    if (!nama) return;
+    if (list.some((j) => norm(j.nama) === norm(nama))) return toast('Jenis kegiatan itu sudah ada', 'error');
+    await db.put('jenis', { id: uid(), kategori: c.id, nama, urutan: (list.at(-1)?.urutan || list.length) + 1, updatedAt: now(), dirty: true });
+    toast('Jenis kegiatan ditambahkan', 'success'); scheduleSync(); route();
+  };
+  $('#j-import', el)?.addEventListener('click', async () => {
+    let u = (list.at(-1)?.urutan || list.length);
+    await db.putMany('jenis', extra.map((nama) => ({ id: uid(), kategori: c.id, nama, urutan: ++u, updatedAt: now(), dirty: true })));
+    toast(`${extra.length} jenis kegiatan ditambahkan`, 'success'); scheduleSync(); route();
+  });
+  $('#j-list', el).addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const j = list.find((x) => x.id === b.closest('[data-id]').dataset.id);
+    const n = usage(j.nama);
+    if (b.dataset.act === 'up') {
+      const i = list.indexOf(j); const prev = list[i - 1];
+      list.splice(i - 1, 2, j, prev);
+      await db.putMany('jenis', list.map((x, k) => ({ ...x, urutan: k + 1, updatedAt: x.urutan === k + 1 ? x.updatedAt : now(), dirty: x.dirty || x.urutan !== k + 1 })));
+      scheduleSync(); route();
+    } else if (b.dataset.act === 'edit') {
+      const res = await modal({
+        title: 'Ganti nama jenis kegiatan',
+        body: `<form class="fields" onsubmit="return false"><label class="field field-full"><span>Nama baru</span><input class="input" name="nama" value="${esc(j.nama)}"></label>
+          ${n ? `<label class="check field-full"><input type="checkbox" name="semua" checked><span>Ubah juga di <b>${n} laporan</b> yang sudah ada</span></label>` : ''}</form>`,
+        actions: [{ label: 'Batal', value: null }, { label: 'Simpan', value: (w) => { const f = $('form', w); const v = f.nama.value.trim(); if (!v) return false; return { nama: v, semua: f.semua?.checked }; } }],
+        onOpen: (w) => setTimeout(() => $('[name=nama]', w).select(), 50),
+      });
+      if (!res || res.nama === j.nama) return;
+      await db.put('jenis', { ...j, nama: res.nama, updatedAt: now(), dirty: true });
+      if (res.semua) {
+        const t = now();
+        const changed = reports.filter((r) => r.kategori === c.id && norm(r.jenisKegiatan) === norm(j.nama)).map((r) => ({ ...r, jenisKegiatan: res.nama, updatedAt: t, dirty: true }));
+        await db.putMany('reports', changed);
+        toast(`Nama diganti, ${changed.length} laporan ikut diperbarui`, 'success');
+      } else toast('Nama jenis kegiatan diganti', 'success');
+      scheduleSync(); route();
+    } else if (b.dataset.act === 'del') {
+      if (!(await confirmDialog('Hapus jenis kegiatan?', `<b>${esc(j.nama)}</b> akan dihapus dari daftar pilihan.${n ? ` ${n} laporan yang sudah memakainya <b>tidak berubah</b>.` : ''}`, 'Hapus', true))) return;
+      await markDeleted('jenis', j.id); await db.del('jenis', j.id);
+      toast('Jenis kegiatan dihapus', 'success'); scheduleSync(); route();
+    }
+  });
+}
+
+/* ---------------- Link pengaturan otomatis ---------------- */
+async function viewSetup(el) {
+  const cfg = parseSetup(qs().get('c') || '');
+  if (!cfg) { el.innerHTML = `<div class="empty">${icon('alert')}<p>Link pengaturan tidak valid. Minta link baru ke admin.</p><a class="btn" href="#/dashboard">Ke Beranda</a></div>`; return; }
+  await saveSettings(cfg);
+  el.innerHTML = `<div class="empty">${icon('cloudCheck')}<p><b>Aplikasi sudah tersambung ke Google Drive marketing.</b><br>Mengambil data laporan…</p></div>`;
+  history.replaceState(null, '', '#/dashboard');
+  await runSync();
+  const nama = await modal({
+    title: 'Siapa nama Anda?',
+    body: '<p class="small muted">Dipakai sebagai nama petugas di setiap laporan.</p><input class="input mt" name="petugas" placeholder="Nama petugas">',
+    actions: [{ label: 'Lewati', value: null }, { label: 'Simpan', value: (w) => $('[name=petugas]', w).value.trim() || null }],
+  });
+  if (nama) await saveSettings({ petugas: nama });
+  route();
+}
+
 /* ---------------- Pengaturan ---------------- */
 async function viewSettings(el) {
   const est = await navigator.storage?.estimate?.();
   const persisted = await navigator.storage?.persisted?.();
   const counts = { r: (await db.all('reports')).length, f: (await db.all('files')).length, m: (await db.all('mahasiswa')).length };
-  const connected = drive.isConnected(settings);
-  const origin = location.origin;
+  const configured = server.isConfigured(settings);
+  const folderLink = await db.meta('rootFolderLink');
   const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const lastSync = await db.meta('lastDataSync');
@@ -780,54 +895,37 @@ async function viewSettings(el) {
   el.innerHTML = `
     <div class="settings">
     <section class="card">
-      <h3 class="card-title">${icon('google')}Google Drive</h3>
-      <div class="drive-status ${connected ? 'ok' : ''}">
-        <span class="sync-dot" data-state="${connected ? 'ok' : 'idle'}"></span>
-        <div class="grow"><b>${connected ? 'Terhubung' : drive.hasConsented() ? 'Sesi berakhir (hubungkan lagi untuk upload)' : 'Belum terhubung'}</b>
-        <small class="muted">${esc(drive.account() || 'Login dengan akun Google tempat folder dokumentasi disimpan')}</small></div>
-        ${connected ? `<button class="btn btn-ghost btn-sm" id="g-off">Putuskan</button>` : `<button class="btn btn-primary btn-sm" id="g-on">${icon('google')}Hubungkan Google</button>`}
-      </div>
-      <form id="s-drive" class="fields">
-        <label class="field field-full"><span>Google OAuth Client ID</span><input class="input mono" name="clientId" placeholder="xxxxxxxx.apps.googleusercontent.com" value="${esc(settings.clientId)}">
-          <small class="muted">Buat di Google Cloud Console (lihat README). Origin yang harus didaftarkan: <code>${esc(origin)}</code></small></label>
-        <label class="switch field-full"><input type="checkbox" name="teamMode" ${settings.teamMode ? 'checked' : ''}><span></span>
-          <div>Mode tim: petugas memakai akun Google masing-masing<small class="muted">Semua akun menyimpan data & foto ke satu folder bersama. Matikan jika semua petugas login dengan satu akun Google yang sama.</small></div></label>
-        ${settings.teamMode
-          ? `<label class="field field-full"><span>Link folder Google Drive bersama</span><input class="input" name="sharedRootLink" placeholder="https://drive.google.com/drive/folders/…" value="${esc(settings.sharedRootLink)}">
-            <small class="muted">Buat 1 folder di Drive, bagikan ke semua petugas sebagai <b>Editor</b>, lalu tempel link-nya di sini (di setiap HP/laptop).</small></label>`
-          : `<label class="field"><span>Nama folder utama di Drive</span><input class="input" name="rootFolderName" value="${esc(settings.rootFolderName)}"></label>`}
-        <label class="field"><span>Struktur folder</span><select class="input" name="folderPattern">
-          <option value="kategori-bulan" ${settings.folderPattern === 'kategori-bulan' ? 'selected' : ''}>Folder utama / Kategori / Bulan / Laporan</option>
-          <option value="kategori" ${settings.folderPattern === 'kategori' ? 'selected' : ''}>Folder utama / Kategori / Laporan</option>
-          <option value="datar" ${settings.folderPattern === 'datar' ? 'selected' : ''}>Folder utama / Laporan</option></select></label>
-        <label class="switch field-full"><input type="checkbox" name="shareAnyone" ${settings.shareAnyone ? 'checked' : ''}><span></span>
-          <div>Folder laporan bisa dibuka siapa saja yang punya link<small class="muted">Matikan jika cukup dibagikan manual ke atasan (bagikan folder utama sekali, subfolder ikut).</small></div></label>
+      <h3 class="card-title">${icon('google')}Koneksi Google Drive marketing</h3>
+      <p class="muted small">Petugas <b>tidak perlu login Google</b>. Foto & data dikirim ke Google Drive akun marketing melalui server kecil (Google Apps Script) yang dipasang sekali oleh admin.</p>
+      <form id="s-server" class="fields mt">
+        <label class="field field-full"><span>URL server (Web app Apps Script)</span><input class="input mono" name="serverUrl" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(settings.serverUrl)}"></label>
+        <label class="field"><span>Kode akses</span><input class="input" name="accessKey" type="password" autocomplete="off" placeholder="Dari admin marketing" value="${esc(settings.accessKey)}"></label>
+        <div class="field"><span>&nbsp;</span><button type="button" class="btn btn-primary" id="s-test">${icon('check')}Simpan & tes koneksi</button></div>
       </form>
-      <div class="row gap wrap mt">
-        <button class="btn btn-ghost" id="g-open" ${connected ? '' : 'disabled'}>${icon('folder')}Buka folder di Drive</button>
+      <div class="drive-status mt" id="s-status">
+        <span class="sync-dot" data-state="${!navigator.onLine ? 'off' : nPend ? 'warn' : lastSync && configured ? 'ok' : 'idle'}"></span>
+        <div class="grow"><b>${!configured ? 'Belum diatur' : nPend ? `${nPend} perubahan belum terkirim` : lastSync ? 'Terhubung & data sudah sinkron' : 'Belum pernah sinkron'}</b>
+          <small class="muted">${lastSync ? 'Terakhir sinkron ' + new Date(lastSync).toLocaleString('id-ID') : 'Klik “Simpan & tes koneksi”'}</small></div>
       </div>
+      <div class="row gap wrap mt">
+        <button class="btn btn-ghost" data-sync>${icon('refresh')}Sinkron sekarang <span class="badge sync-count" hidden></span></button>
+        ${folderLink ? `<a class="btn btn-ghost" href="${esc(folderLink)}" target="_blank" rel="noopener">${icon('folder')}Folder Drive</a>` : ''}
+        ${sheetLink ? `<a class="btn btn-ghost" href="${esc(sheetLink)}" target="_blank" rel="noopener">${icon('file')}Spreadsheet data</a>` : ''}
+        ${configured ? `<button class="btn btn-ghost" id="s-share">${icon('link')}Link pengaturan untuk petugas</button>` : ''}
+      </div>
+      <p class="muted small mt">Data laporan tersimpan di spreadsheet <b>“${SPREADSHEET_NAME}”</b> dan foto di folder per laporan. Laporan dari semua HP/laptop otomatis tergabung.</p>
     </section>
 
     <section class="card">
-      <h3 class="card-title">${icon('refresh')}Sinkron data antar perangkat</h3>
-      <p class="muted small">Semua laporan & data mahasiswa otomatis disimpan ke Google Spreadsheet <b>“${SPREADSHEET_NAME}”</b> di folder utama Drive.
-        HP dan laptop lain yang login dengan Google akan mengambil data yang sama. Tetap bisa input saat offline, data dikirim begitu online.
-        Spreadsheet ini juga bisa dibuka atasan sebagai rekap langsung.</p>
-      <div class="drive-status mt">
-        <span class="sync-dot" data-state="${!navigator.onLine ? 'off' : nPend ? 'warn' : lastSync && connected ? 'ok' : 'idle'}"></span>
-        <div class="grow"><b>${nPend ? `${nPend} perubahan belum terkirim` : lastSync ? 'Data sudah sinkron' : 'Belum pernah sinkron'}</b>
-          <small class="muted">${lastSync ? 'Terakhir sinkron ' + new Date(lastSync).toLocaleString('id-ID') : 'Hubungkan Google untuk mulai sinkron'}</small></div>
-      </div>
-      <div class="row gap wrap mt">
-        <button class="btn btn-primary" data-sync>${icon('refresh')}Sinkron sekarang <span class="badge sync-count" hidden></span></button>
-        ${sheetLink ? `<a class="btn btn-ghost" href="${esc(sheetLink)}" target="_blank" rel="noopener">${icon('file')}Buka Spreadsheet</a>` : ''}
-      </div>
+      <h3 class="card-title">${icon('list')}Jenis kegiatan</h3>
+      <p class="muted small">Tambah, ganti nama, atau hapus pilihan jenis kegiatan untuk setiap kategori. Perubahan ikut ke semua perangkat.</p>
+      <a class="btn btn-ghost mt" href="#/jenis">${icon('edit')}Kelola jenis kegiatan</a>
     </section>
 
     <section class="card">
       <h3 class="card-title">${icon('upload')}Upload dokumentasi</h3>
       <form id="s-upload" class="fields">
-        <label class="switch field-full"><input type="checkbox" name="autoSync" ${settings.autoSync ? 'checked' : ''}><span></span><div>Sinkron otomatis saat online<small class="muted">Foto & data dikirim otomatis selama sesi Google aktif (±1 jam per login). Jika sesi habis, ketuk ikon awan.</small></div></label>
+        <label class="switch field-full"><input type="checkbox" name="autoSync" ${settings.autoSync ? 'checked' : ''}><span></span><div>Sinkron otomatis saat online<small class="muted">Foto & data dikirim otomatis begitu ada internet, dan data dari perangkat lain diambil setiap beberapa menit.</small></div></label>
         <label class="switch field-full"><input type="checkbox" name="compressImages" ${settings.compressImages ? 'checked' : ''}><span></span><div>Kompres foto sebelum upload<small class="muted">Hemat kuota & penyimpanan (maks. sisi panjang di bawah).</small></div></label>
         <label class="field"><span>Ukuran maksimal foto (px)</span><select class="input" name="maxImageSize">${[1280, 1600, 2048, 3000].map((v) => `<option ${+settings.maxImageSize === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
         <label class="switch field-full"><input type="checkbox" name="deleteLocalAfterUpload" ${settings.deleteLocalAfterUpload ? 'checked' : ''}><span></span><div>Hapus file asli di perangkat setelah terunggah<small class="muted">Thumbnail tetap disimpan. Menghemat memori HP.</small></div></label>
@@ -874,22 +972,39 @@ async function viewSettings(el) {
       const v = t.type === 'checkbox' ? t.checked : cast[t.name] ? cast[t.name](t.value) : t.value.trim();
       await saveSettings({ [t.name]: v });
       toast('Pengaturan disimpan', 'success', 1500);
-      if (t.name === 'teamMode') { drive.disconnect(); route(); }
-      if (t.name === 'sharedRootLink' && settings.sharedRootLink && !folderIdFromLink(settings.sharedRootLink)) toast('Link folder tidak dikenali. Salin link dari tombol Bagikan di Google Drive.', 'error', 5000);
       updateSyncBadge();
     });
   };
-  bindAutoSave('#s-drive'); bindAutoSave('#s-upload', { maxImageSize: Number }); bindAutoSave('#s-profile');
+  bindAutoSave('#s-upload', { maxImageSize: Number }); bindAutoSave('#s-profile');
 
-  $('#g-on', el)?.addEventListener('click', async () => {
-    const cid = $('[name=clientId]', el).value.trim();
-    if (cid !== settings.clientId) await saveSettings({ clientId: cid });
-    try { await drive.connect(cid, { team: settings.teamMode }); toast('Google terhubung', 'success'); route(); runSync(); } catch (e) { toast(e.message, 'error', 6000); }
-  });
-  $('#g-off', el)?.addEventListener('click', () => { drive.disconnect(); toast('Google Drive diputus'); route(); });
-  $('#g-open', el).onclick = async () => {
-    try { window.open(await drive.rootFolderLink(settings), '_blank', 'noopener'); } catch (e) { toast(e.message, 'error'); }
+  $('#s-test', el).onclick = async () => {
+    const f = $('#s-server', el);
+    const url = f.serverUrl.value.trim(); const key = f.accessKey.value.trim();
+    if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) return invalid(f.serverUrl, 'URL server harus diawali https://script.google.com/…');
+    if (!key) return invalid(f.accessKey, 'Kode akses wajib diisi');
+    await saveSettings({ serverUrl: url, accessKey: key });
+    const btn = $('#s-test', el); btn.disabled = true; btn.textContent = 'Menghubungkan…';
+    try {
+      const r = await server.call(settings, 'ping');
+      await db.setMeta('rootFolderLink', r.folderUrl); await db.setMeta('spreadsheetLink', r.sheetUrl);
+      toast(`Terhubung ke Drive ${r.akun || 'marketing'}`, 'success');
+      await runSync();
+      route();
+    } catch (e) { toast(e.message, 'error', 7000); btn.disabled = false; btn.textContent = 'Simpan & tes koneksi'; }
   };
+  $('#s-share', el)?.addEventListener('click', async () => {
+    const link = makeSetupLink(settings);
+    await modal({
+      title: 'Link pengaturan untuk petugas',
+      body: `<p class="small">Kirim link ini ke petugas (mis. lewat WhatsApp). Saat dibuka di HP mereka, aplikasi langsung tersambung ke Drive marketing tanpa perlu mengisi apa pun.</p>
+        <input class="input mono mt" readonly value="${esc(link)}" onclick="this.select()">
+        <p class="small muted mt">Link ini berisi kode akses, jadi bagikan hanya ke petugas marketing.</p>`,
+      actions: [
+        { label: 'Kirim via WhatsApp', value: () => { window.open('https://wa.me/?text=' + encodeURIComponent('Buka link ini untuk memasang aplikasi Lapor Marketing: ' + link), '_blank', 'noopener'); return null; }, cls: 'btn-ghost' },
+        { label: 'Salin link', value: () => { navigator.clipboard?.writeText(link).then(() => toast('Link disalin', 'success')); return null; } },
+      ],
+    });
+  });
   $('#d-import', el).onclick = importExcelFlow;
   $('#d-backup', el).onclick = async () => {
     const data = await backupData();
@@ -913,13 +1028,14 @@ async function viewSettings(el) {
 // Cadangan JSON: laporan + data mahasiswa + info file (tanpa isi file besar)
 async function backupData() {
   const files = (await db.all('files')).map(({ blob, ...f }) => f);
-  return { app: 'laporan-marketing', version: 1, exportedAt: new Date().toISOString(), reports: await db.all('reports'), files, mahasiswa: await db.all('mahasiswa') };
+  return { app: 'laporan-marketing', version: 2, exportedAt: new Date().toISOString(), reports: await db.all('reports'), files, mahasiswa: await db.all('mahasiswa'), jenis: await db.all('jenis') };
 }
 async function restoreData(data, skipConfirm) {
   if (data?.app !== 'laporan-marketing') throw new Error('bukan file cadangan aplikasi ini');
   if (!skipConfirm && !(await confirmDialog('Pulihkan data?', `${data.reports.length} laporan & ${data.mahasiswa.length} data mahasiswa akan digabung ke data yang ada (data dengan ID sama ditimpa).`, 'Pulihkan'))) return;
   await db.putMany('reports', data.reports.map((r) => ({ ...r, dirty: true })));
   await db.putMany('mahasiswa', (data.mahasiswa || []).map((m) => ({ ...m, dirty: true })));
+  await db.putMany('jenis', (data.jenis || []).map((m) => ({ ...m, dirty: true })));
   // File yang belum terunggah saat dicadangkan tidak punya isi → tandai gagal agar jelas
   await db.putMany('files', (data.files || []).map((f) => (f.status === 'uploaded' ? f : { ...f, status: 'error', error: 'File asli tidak ada di cadangan' })));
   toast('Data dipulihkan', 'success'); route(); scheduleSync();
@@ -928,6 +1044,7 @@ async function restoreData(data, skipConfirm) {
 /* ---------------- Start ---------------- */
 async function init() {
   await loadSettings();
+  await seedJenis();
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
   window.addEventListener('hashchange', route);
   window.addEventListener('online', () => { updateSyncBadge(); toast('Kembali online', 'success'); if (settings.autoSync) runSync(); });
@@ -951,9 +1068,9 @@ async function init() {
   }
   await route();
   if (settings.autoSync && navigator.onLine) runSync();
-  setInterval(() => { if (settings.autoSync && navigator.onLine && drive.isConnected(settings)) runSync(); }, 3 * 60 * 1000);
+  setInterval(() => { if (settings.autoSync && navigator.onLine && server.isConfigured(settings)) runSync(); }, 3 * 60 * 1000);
   // Saat aplikasi dibuka kembali (pindah dari aplikasi lain), ambil data terbaru
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine && drive.isConnected(settings)) scheduleSync(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine && server.isConfigured(settings)) scheduleSync(); });
 }
 
 init();

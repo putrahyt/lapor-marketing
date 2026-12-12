@@ -122,6 +122,11 @@ code { background: var(--surface-2); border: 1px solid var(--border); padding: 1
 .icon-btn { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; border: 0; background: transparent; cursor: pointer; color: var(--text); }
 .icon-btn:hover { background: var(--surface-2); }
 .icon-btn[hidden] { display: none; }
+.icon-btn:disabled { opacity: .3; cursor: default; }
+.icon-btn.danger-text { color: var(--danger); }
+.ic.rot90 { transform: rotate(90deg); }
+.jenis-item { padding: 8px 8px 8px 12px; }
+#j-add .input { flex: 1; }
 .link { color: var(--primary-ink); font-weight: 600; display: inline-flex; align-items: center; gap: 2px; }
 .link .ic { width: 16px; height: 16px; }
 

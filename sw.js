@@ -1,8 +1,8 @@
 // Service worker: menyimpan semua file aplikasi agar bisa dibuka tanpa internet
-const CACHE = 'lapor-marketing-v1.1.0';
+const CACHE = 'lapor-marketing-v2.0.0';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
-  './js/app.js', './js/config.js', './js/db.js', './js/drive.js', './js/excel.js', './js/sync.js', './js/datasync.js', './js/ui.js',
+  './js/app.js', './js/config.js', './js/db.js', './js/excel.js', './js/sync.js', './js/datasync.js', './js/server.js', './js/ui.js',
   './vendor/xlsx.full.min.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png',
 ];
