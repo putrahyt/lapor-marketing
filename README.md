@@ -5,6 +5,7 @@ Aplikasi web (PWA) untuk mencatat kegiatan marketing ke **Sekolah, Dinas, Perusa
 - Bisa dibuka di laptop dan HP (responsive), dan bisa dipasang seperti aplikasi ("Install / Tambah ke Layar Utama").
 - **Bisa offline.** Laporan dan foto disimpan di perangkat. Setelah online lagi, foto diunggah otomatis ke Google Drive.
 - **Petugas tidak perlu login Google.** Foto & data masuk ke Drive akun marketing.
+- **Kategori kunjungan bisa ditambah / diganti nama** oleh admin (Beranda → *Kelola kategori*, atau Pengaturan). Tab spreadsheet & folder Drive ikut diganti otomatis.
 - **Login aplikasi (admin & petugas).** Akun dibuat admin di aplikasi. Hanya **admin** yang bisa membuka menu **Pengaturan**, mengelola akun, dan mengubah jenis kegiatan.
 - **Dokumentasi masuk ke Google Drive, dipisah per laporan:**
   ```

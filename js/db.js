@@ -1,6 +1,6 @@
 // IndexedDB sederhana: semua data tersimpan di perangkat (bisa offline)
 const DB_NAME = 'laporan-marketing';
-const DB_VER = 2;
+const DB_VER = 3;
 let _db;
 
 function open() {
@@ -22,6 +22,7 @@ function open() {
       if (!db.objectStoreNames.contains('mahasiswa')) db.createObjectStore('mahasiswa', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
       if (!db.objectStoreNames.contains('jenis')) db.createObjectStore('jenis', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('kategori')) db.createObjectStore('kategori', { keyPath: 'id' });
     };
     req.onsuccess = () => { _db = req.result; resolve(_db); };
     req.onerror = () => reject(req.error);

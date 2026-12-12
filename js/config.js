@@ -1,9 +1,9 @@
 // Struktur kategori & field mengikuti file "Laporan Kegiatan Marketing 2026.xlsx"
-export const APP_VERSION = '2.4.0';
+export const APP_VERSION = '2.5.0';
 
 // Field umum yang dipakai semua kategori (urutan = urutan kolom di Excel)
 // key: nama properti di database, label: judul kolom/field
-export const CATEGORIES = [
+export const DEFAULT_CATEGORIES = [
   {
     id: 'sekolah',
     label: 'Sekolah',
@@ -66,7 +66,32 @@ export const CATEGORIES = [
   },
 ];
 
-export const catById = (id) => CATEGORIES.find((c) => c.id === id) || CATEGORIES[0];
+// Daftar kategori aktif (bisa ditambah / diganti nama oleh admin, disinkron ke semua perangkat)
+export const CATEGORIES = DEFAULT_CATEGORIES.map((c, i) => ({ ...c, urutan: i + 1 }));
+export const CATEGORY_ICONS = ['folder', 'school', 'gov', 'company', 'cafe', 'megaphone', 'users', 'pin', 'chat', 'calendar', 'phone', 'image'];
+
+// Gabungkan data kategori dari database dengan bawaan (kolom tambahan, jenis awal, nama sheet Excel)
+export function setCategories(recs) {
+  const list = (recs || []).filter((r) => r && r.id && r.label)
+    .sort((a, b) => (a.urutan ?? 999) - (b.urutan ?? 999) || String(a.label).localeCompare(String(b.label)))
+    .map((r) => {
+      const base = DEFAULT_CATEGORIES.find((d) => d.id === r.id);
+      const renamed = !base || base.label !== r.label;
+      return {
+        extra: [], jenis: [], ...(base || {}),
+        id: r.id, label: r.label, urutan: r.urutan,
+        icon: r.icon || base?.icon || 'folder',
+        nameLabel: r.nameLabel || base?.nameLabel || 'Nama Instansi',
+        contactLabel: r.contactLabel || base?.contactLabel || 'Nama yang Ditemui',
+        sheet: renamed ? String(r.label).replace(/[\\/?*[\]:]/g, ' ').slice(0, 31) : base.sheet,
+        title: renamed ? `Rekap Marketing Ke ${r.label}` : base.title,
+      };
+    });
+  CATEGORIES.splice(0, CATEGORIES.length, ...(list.length ? list : DEFAULT_CATEGORIES.map((c, i) => ({ ...c, urutan: i + 1 }))));
+}
+
+export const catById = (id) => CATEGORIES.find((c) => c.id === id)
+  || { id, label: id || 'Lainnya', icon: 'folder', nameLabel: 'Nama Instansi', contactLabel: 'Nama yang Ditemui', extra: [], jenis: [], sheet: String(id || 'Lainnya').slice(0, 31), title: `Rekap Marketing Ke ${id}` };
 
 export const BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus',
   'September', 'Oktober', 'November', 'Desember'];

@@ -1,4 +1,4 @@
-import { CATEGORIES, catById, BULAN, DEFAULT_SETTINGS, APP_VERSION, SERVER_URL, jenisId } from './config.js';
+import { CATEGORIES, DEFAULT_CATEGORIES, CATEGORY_ICONS, setCategories, catById, BULAN, DEFAULT_SETTINGS, APP_VERSION, SERVER_URL, jenisId } from './config.js';
 import { db, uid } from './db.js';
 import { server, reportFolderName, makeSetupLink, parseSetup } from './server.js';
 import { syncAll, pendingCount, onSyncChange, isSyncing } from './sync.js';
@@ -55,11 +55,12 @@ async function runSync({ interactive = false } = {}) {
     if (res.failed) toast(`${res.failed} file gagal: ${res.lastError}`, 'error', 6000);
     setSyncText('Menyinkronkan data laporan…');
     const d = await syncData(settings);
+    const katChanged = await refreshCategories();
     if (d.error) toast('Sinkron data gagal: ' + d.error, 'error', 7000);
     else if (interactive) toast(`Sinkron selesai${d.pulled ? ` · ${d.pulled} data diperbarui` : ''}`, 'success');
     else if (d.pulled || d.removed) toast(`${d.pulled + d.removed} data diperbarui dari perangkat lain`, 'success');
     const name = (location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]) || 'dashboard';
-    if (!d.error && (res.uploaded || d.pulled || d.removed || name === 'jenis' || name === 'pengaturan') && !['input', 'edit'].includes(name)) route();
+    if (!d.error && (res.uploaded || d.pulled || d.removed || katChanged || ['jenis', 'kategori', 'pengaturan'].includes(name)) && !['input', 'edit'].includes(name)) route();
   } catch (e) {
     toast(e.message, 'error', 6000);
   } finally {
@@ -96,6 +97,7 @@ const ROUTES = {
   laporan: { title: 'Detail Laporan', render: viewDetail },
   rekap: { title: 'Rekap & Export', render: viewRekap },
   pengaturan: { title: 'Pengaturan', render: viewSettings },
+  kategori: { title: 'Kategori Kunjungan', render: viewKategori },
   jenis: { title: 'Jenis Kegiatan', render: viewJenis },
   setup: { title: 'Pengaturan Otomatis', render: viewSetup },
 };
@@ -110,7 +112,7 @@ async function route() {
   $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === name || (name === 'edit' && a.dataset.nav === 'input') || (name === 'laporan' && a.dataset.nav === 'riwayat')));
   $('#page-title').textContent = r.title;
   document.title = `${r.title} · Laporan Marketing`;
-  $('#back-btn').hidden = !['laporan', 'edit', 'jenis'].includes(name);
+  $('#back-btn').hidden = !['laporan', 'edit', 'jenis', 'kategori'].includes(name);
   try {
     if (ADMIN_ROUTES.includes(name) && !isAdmin()) {
       if (session) toast('Menu ini khusus admin', 'error');
@@ -172,9 +174,8 @@ async function viewDashboard(el) {
       <div class="stat"><span class="stat-label">${icon('calendar')}Total kegiatan ${y}</span><b class="stat-val">${inYear.length}</b></div>
       <div class="stat"><span class="stat-label">${icon('chart')}Bulan ini</span><b class="stat-val">${thisMonth}</b></div>
       <div class="stat"><span class="stat-label">${icon('cloudUp')}Menunggu upload</span><b class="stat-val">${pend}</b></div>
-      <div class="stat"><span class="stat-label">${icon('pin')}Instansi dikunjungi ${y}</span><b class="stat-val">${new Set(inYear.map((r) => r.kategori + '|' + (r.nama || '').trim().toLowerCase())).size}</b></div>
     </div>
-    <h3 class="section-title">Kategori kunjungan ${y}</h3>
+    <div class="section-head"><h3 class="section-title">Kategori kunjungan ${y}</h3><a class="link small admin-only" href="#/kategori">${icon('edit')}Kelola kategori</a></div>
     <div class="cat-grid">
       ${CATEGORIES.map((c) => {
         const n = inYear.filter((r) => r.kategori === c.id).length;
@@ -254,7 +255,7 @@ async function viewForm(el, id) {
   let r = id ? await db.get('reports', id) : null;
   if (id && !r) { el.innerHTML = `<div class="empty">${icon('alert')}<p>Laporan tidak ditemukan.</p></div>`; return; }
   const existingFiles = id ? await db.byIndex('files', 'reportId', id) : [];
-  r ||= { kategori: qs().get('kategori') || 'sekolah', tanggal: today(), petugas: petugasName() };
+  r ||= { kategori: qs().get('kategori') || CATEGORIES[0].id, tanggal: today(), petugas: petugasName() };
   const newFiles = []; // {file, url}
   const removed = new Set();
 
@@ -290,7 +291,7 @@ async function viewForm(el, id) {
           <label class="field field-full"><span>Alamat</span><textarea class="input" name="alamat" rows="2">${esc(r.alamat)}</textarea></label>
           <label class="field"><span id="lbl-kontak">Nama yang Ditemui</span><input class="input" name="kontak" value="${esc(r.kontak)}"></label>
           <label class="field"><span>No HP</span><input class="input" type="tel" name="noHp" inputmode="tel" placeholder="08xxxxxxxxxx" value="${esc(r.noHp)}"></label>
-          <label class="field field-full"><span class="row" style="justify-content:space-between">Jenis Kegiatan <i>*</i><a class="link small" id="kelola-jenis" href="#/jenis">${icon('edit')}Kelola daftar</a></span><input class="input" name="jenisKegiatan" list="dl-jenis" required placeholder="Pilih atau ketik jenis kegiatan" value="${esc(r.jenisKegiatan)}"></label>
+          <label class="field field-full"><span class="row" style="justify-content:space-between">Jenis Kegiatan <i>*</i><a class="link small admin-only" id="kelola-jenis" href="#/jenis">${icon('edit')}Kelola daftar</a></span><input class="input" name="jenisKegiatan" list="dl-jenis" required placeholder="Pilih atau ketik jenis kegiatan" value="${esc(r.jenisKegiatan)}"></label>
           <div id="extra-fields" class="field-full fields-inner"></div>
           <label class="field"><span>Petugas</span><input class="input" name="petugas" value="${esc(r.petugas)}"></label>
           <div class="field"><span>Lokasi GPS</span>
@@ -764,6 +765,89 @@ async function importExcelFlow() {
   input.click();
 }
 
+/* ---------------- Kategori kunjungan ---------------- */
+async function seedKategori() {
+  if ((await db.all('kategori')).length) return;
+  const now = new Date().toISOString();
+  await db.putMany('kategori', DEFAULT_CATEGORIES.map((c, i) => ({ id: c.id, label: c.label, nameLabel: c.nameLabel, contactLabel: c.contactLabel, icon: c.icon, urutan: i + 1, updatedAt: now, seed: true })));
+}
+async function refreshCategories() {
+  const before = CATEGORIES.map((c) => [c.id, c.label, c.icon, c.nameLabel, c.contactLabel].join('|')).join(';');
+  setCategories(await db.all('kategori'));
+  return before !== CATEGORIES.map((c) => [c.id, c.label, c.icon, c.nameLabel, c.contactLabel].join('|')).join(';');
+}
+async function editKategori(k, list) {
+  const res = await modal({
+    title: k ? `Ubah kategori ${k.label}` : 'Tambah kategori kunjungan',
+    body: `<form class="fields" onsubmit="return false">
+      <label class="field field-full"><span>Nama kategori</span><input class="input" name="label" value="${esc(k?.label || '')}" placeholder="mis. Kampus, Pesantren, Event"></label>
+      <label class="field"><span>Judul kolom nama</span><input class="input" name="nameLabel" value="${esc(k?.nameLabel || 'Nama Instansi')}"></label>
+      <label class="field"><span>Judul kolom kontak</span><input class="input" name="contactLabel" value="${esc(k?.contactLabel || 'Nama yang Ditemui')}"></label>
+      <div class="field field-full"><span>Ikon</span><div class="icon-pick">${CATEGORY_ICONS.map((ic) => `<label><input type="radio" name="icon" value="${ic}" ${(k?.icon || 'folder') === ic ? 'checked' : ''}><span>${icon(ic)}</span></label>`).join('')}</div></div>
+      ${k ? '<p class="small muted field-full">Nama tab di spreadsheet dan folder kategori di Google Drive ikut diganti otomatis saat sinkron.</p>' : ''}</form>`,
+    actions: [{ label: 'Batal', value: null }, { label: 'Simpan', value: (w) => {
+      const f = $('form', w);
+      const v = { label: f.label.value.trim(), nameLabel: f.nameLabel.value.trim() || 'Nama Instansi', contactLabel: f.contactLabel.value.trim() || 'Nama yang Ditemui', icon: f.icon.value || 'folder' };
+      if (!v.label) { toast('Nama kategori wajib diisi', 'error'); return false; }
+      if (list.some((x) => x.id !== k?.id && norm(x.label) === norm(v.label))) { toast('Kategori dengan nama itu sudah ada', 'error'); return false; }
+      return v;
+    } }],
+    onOpen: (w) => setTimeout(() => $('[name=label]', w).focus(), 50),
+  });
+  if (!res) return;
+  const now = new Date().toISOString();
+  if (k) await db.put('kategori', { ...k, ...res, updatedAt: now, dirty: true });
+  else await db.put('kategori', { id: 'k-' + uid().slice(0, 8), ...res, urutan: (list.at(-1)?.urutan || list.length) + 1, createdAt: now, updatedAt: now, dirty: true });
+  await refreshCategories();
+  toast(k ? 'Kategori diperbarui' : 'Kategori ditambahkan', 'success'); scheduleSync(); route();
+}
+async function viewKategori(el) {
+  const [all, reports] = await Promise.all([db.all('kategori'), db.all('reports')]);
+  const list = all.sort((a, b) => (a.urutan ?? 999) - (b.urutan ?? 999));
+  const usage = (id) => reports.filter((r) => r.kategori === id).length;
+  el.innerHTML = `
+    <div class="form">
+    <section class="card">
+      <div class="card-head"><h3>Kategori kunjungan</h3><button class="btn btn-primary btn-sm" id="k-add">${icon('plus')}Tambah kategori</button></div>
+      <p class="muted small">Kategori tampil di Beranda, form input, riwayat, dan rekap. Setiap kategori punya tab sendiri di spreadsheet dan folder sendiri di Google Drive.</p>
+      <div class="list mt" id="k-list">
+        ${list.map((k, i) => `<div class="item" data-id="${k.id}">
+          <span class="item-ic">${icon(k.icon || 'folder')}</span>
+          <span class="item-main"><span class="item-title">${esc(k.label)}</span><span class="item-sub">${usage(k.id)} laporan · ${esc(k.nameLabel || '')}${k.dirty ? ' · belum tersinkron' : ''}</span></span>
+          <span class="row">
+            <button class="icon-btn" data-act="up" aria-label="Naikkan" ${i === 0 ? 'disabled' : ''}>${icon('back', 'rot90')}</button>
+            <button class="icon-btn" data-act="edit" aria-label="Ubah">${icon('edit')}</button>
+            <button class="icon-btn danger-text" data-act="del" aria-label="Hapus">${icon('trash')}</button>
+          </span></div>`).join('')}
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h3>Jenis kegiatan</h3></div>
+      <p class="muted small">Pilihan jenis kegiatan diatur per kategori.</p>
+      <a class="btn" href="#/jenis">${icon('list')}Kelola jenis kegiatan</a>
+    </section>
+    </div>`;
+  $('#k-add', el).onclick = () => editKategori(null, list);
+  $('#k-list', el).addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const k = list.find((x) => x.id === b.closest('[data-id]').dataset.id);
+    const now = new Date().toISOString();
+    if (b.dataset.act === 'up') {
+      const i = list.indexOf(k); list.splice(i - 1, 2, k, list[i - 1]);
+      await db.putMany('kategori', list.map((x, n) => ({ ...x, urutan: n + 1, updatedAt: x.urutan === n + 1 ? x.updatedAt : now, dirty: x.dirty || x.urutan !== n + 1 })));
+      await refreshCategories(); scheduleSync(); route();
+    } else if (b.dataset.act === 'edit') editKategori(k, list);
+    else if (b.dataset.act === 'del') {
+      const n = usage(k.id);
+      if (n) return toast(`Tidak bisa dihapus: masih ada ${n} laporan di kategori ${k.label}. Ganti namanya saja jika perlu.`, 'error', 6000);
+      if (list.length <= 1) return toast('Minimal harus ada satu kategori', 'error');
+      if (!(await confirmDialog('Hapus kategori?', `Kategori <b>${esc(k.label)}</b> akan dihapus dari aplikasi.`, 'Hapus', true))) return;
+      await markDeleted('kategori', k.id); await db.del('kategori', k.id);
+      await refreshCategories(); toast('Kategori dihapus', 'success'); scheduleSync(); route();
+    }
+  });
+}
+
 /* ---------------- Jenis kegiatan ---------------- */
 const norm = (x) => String(x ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
 function jenisFor(list, kategori) {
@@ -779,7 +863,7 @@ async function seedJenis() {
 }
 
 async function viewJenis(el) {
-  const kat = qs().get('kategori') || 'sekolah';
+  const kat = qs().get('kategori') || CATEGORIES[0].id;
   const c = catById(kat);
   const [all, reports] = await Promise.all([db.all('jenis'), db.all('reports')]);
   const list = jenisFor(all, c.id);
@@ -918,9 +1002,9 @@ async function viewSettings(el) {
     </section>
 
     <section class="card">
-      <h3 class="card-title">${icon('list')}Jenis kegiatan</h3>
-      <p class="muted small">Tambah, ganti nama, atau hapus pilihan jenis kegiatan untuk setiap kategori. Perubahan ikut ke semua perangkat.</p>
-      <a class="btn btn-ghost mt" href="#/jenis">${icon('edit')}Kelola jenis kegiatan</a>
+      <h3 class="card-title">${icon('list')}Kategori & jenis kegiatan</h3>
+      <p class="muted small">Tambah atau ganti nama kategori kunjungan (Sekolah, Dinas, dll.) dan pilihan jenis kegiatannya. Perubahan ikut ke semua perangkat.</p>
+      <div class="row gap mt"><a class="btn btn-ghost" href="#/kategori">${icon('folder')}Kelola kategori kunjungan</a><a class="btn btn-ghost" href="#/jenis">${icon('edit')}Kelola jenis kegiatan</a></div>
     </section>
 
     <section class="card">
@@ -1046,7 +1130,7 @@ async function restoreData(data, skipConfirm) {
 let session = null;
 const isAdmin = () => session?.user?.role === 'admin';
 const petugasName = () => session?.user?.nama || settings.petugas || '';
-const ADMIN_ROUTES = ['pengaturan', 'jenis'];
+const ADMIN_ROUTES = ['pengaturan', 'jenis', 'kategori'];
 
 /* Login offline: simpan sidik password (PBKDF2) di perangkat yang pernah login online */
 const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
@@ -1229,6 +1313,8 @@ async function editUser(u, el) {
 /* ---------------- Start ---------------- */
 async function init() {
   await loadSettings();
+  await seedKategori();
+  await refreshCategories();
   await seedJenis();
   server.onAuthError = async (msg) => { await dropOfflineCred(session?.user?.username); await setSession(null); showLogin(msg); };
   const saved = await db.meta('session');

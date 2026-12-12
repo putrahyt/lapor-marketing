@@ -21,7 +21,7 @@ const STRUKTUR_FOLDER = 'kategori-bulan'; // 'kategori-bulan' | 'kategori' | 'da
 
 /* ====================== Jangan diubah di bawah ini ====================== */
 const BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-const KATEGORI = {
+const KATEGORI_AWAL = {
   sekolah: { label: 'Sekolah', nama: 'Nama Sekolah', kontak: 'Nama Guru', extra: [['jumlahMahasiswa', 'Jumlah Mahasiswa']] },
   dinas: { label: 'Dinas', nama: 'Nama Instansi', kontak: 'Nama yang Ditemui', extra: [] },
   perusahaan: { label: 'Perusahaan', nama: 'Nama Perusahaan', kontak: 'Nama yang Ditemui', extra: [] },
@@ -37,11 +37,77 @@ const JENIS_AWAL = {
 };
 const NUM = ['jumlahMahasiswa', 'jumlahFile', 'lat', 'lng', 'tahun', 'jumlah', 'urutan'];
 
+/* ---------------- Kategori kunjungan (bisa ditambah / diganti nama admin) ---------------- */
+const KATEGORI_TAB = { title: 'Kategori', store: 'kategori', cols: [['id', 'ID'], ['label', 'Nama Kategori'], ['nameLabel', 'Judul Kolom Nama'], ['contactLabel', 'Judul Kolom Kontak'], ['icon', 'Ikon'], ['urutan', 'Urutan'], ['updatedAt', 'Diubah']] };
+const IKON_AWAL = { sekolah: 'school', dinas: 'gov', perusahaan: 'company', cafe: 'cafe', promosi: 'megaphone' };
+let KATEGORI = null;   // { id: { label, nama, kontak, extra } } dari tab "Kategori"
+let KAT_DATA = null;   // isi tab "Kategori"
+let KAT_ALIAS = {};    // nama lama -> id (setelah ganti nama)
+
+function seedKategori(d) {
+  Object.keys(KATEGORI_AWAL).forEach(function (id, i) {
+    const c = KATEGORI_AWAL[id];
+    d.rows.push(toRow(d, { id: id, label: c.label, nameLabel: c.nama, contactLabel: c.kontak, icon: IKON_AWAL[id] || 'folder', urutan: i + 1, updatedAt: new Date().toISOString() }));
+  });
+  d.changed = true;
+}
+function buildKategori() {
+  KATEGORI = {};
+  KAT_DATA.rows.map(function (r) { return fromRow(KAT_DATA, r); })
+    .filter(function (k) { return k.id && k.label; })
+    .sort(function (a, b) { return (a.urutan || 999) - (b.urutan || 999); })
+    .forEach(function (k) {
+      const base = KATEGORI_AWAL[k.id] || {};
+      KATEGORI[k.id] = { label: k.label, nama: k.nameLabel || base.nama || 'Nama Instansi', kontak: k.contactLabel || base.kontak || 'Nama yang Ditemui', extra: base.extra || [] };
+    });
+  if (!Object.keys(KATEGORI).length) KATEGORI = KATEGORI_AWAL;
+}
+function kat() {
+  if (!KATEGORI) {
+    KAT_DATA = loadTab(spreadsheet(), KATEGORI_TAB);
+    if (KAT_DATA.changed) writeTab(KAT_DATA);
+    KAT_DATA.changed = false;
+    buildKategori();
+  }
+  return KATEGORI;
+}
+function judulTab(label) { return String(label).replace(/[\[\]*?:\/\\]/g, ' ').slice(0, 90); }
+
+// Terapkan perubahan kategori dari admin: ganti nama tab spreadsheet & folder Drive bila nama diganti
+function applyKategori(ss, list, deletes) {
+  kat();
+  const d = KAT_DATA; const i = d.idx.id;
+  (deletes || []).forEach(function (id) {
+    const before = d.rows.length;
+    d.rows = d.rows.filter(function (r) { return String(r[i]) !== String(id); });
+    if (d.rows.length !== before) d.changed = true;
+  });
+  (list || []).forEach(function (rec) {
+    if (!rec || !rec.id || !rec.label) return;
+    const pos = d.rows.findIndex(function (r) { return String(r[i]) === String(rec.id); });
+    const old = pos >= 0 ? fromRow(d, d.rows[pos]) : null;
+    if (old && old.label && norm(old.label) !== norm(rec.label)) {
+      KAT_ALIAS[norm(old.label)] = rec.id;
+      const sh = ss.getSheetByName(judulTab(old.label));
+      if (sh && !ss.getSheetByName(judulTab(rec.label))) sh.setName(judulTab(rec.label));
+      try {
+        const it = rootFolder().getFoldersByName(old.label);
+        if (it.hasNext() && !rootFolder().getFoldersByName(rec.label).hasNext()) it.next().setName(rec.label);
+      } catch (e) { /* abaikan */ }
+    }
+    if (pos >= 0) d.rows[pos] = toRow(d, rec, d.rows[pos]); else d.rows.push(toRow(d, rec));
+    d.changed = true;
+  });
+  writeTab(d); d.changed = false;
+  buildKategori();
+}
+
 function tabs() {
-  const list = Object.keys(KATEGORI).map(function (id) {
-    const c = KATEGORI[id];
+  const K = kat();
+  const list = Object.keys(K).map(function (id) {
+    const c = K[id];
     return {
-      title: c.label, store: 'reports', kategori: id,
+      title: judulTab(c.label), store: 'reports', kategori: id,
       cols: [['id', 'ID'], ['tanggal', 'Tanggal'], ['wilayah', 'Wilayah'], ['nama', c.nama], ['alamat', 'Alamat'], ['kontak', c.kontak], ['noHp', 'NO HP'], ['jenisKegiatan', 'Jenis Kegiatan']]
         .concat(c.extra)
         .concat([['driveFolderLink', 'Dokumentasi (Folder Drive)'], ['dokumentasiLink', 'Link Dokumentasi Lain'], ['jumlahFile', 'Jumlah File'], ['petugas', 'Petugas'], ['keterangan', 'Keterangan'], ['lat', 'Lat'], ['lng', 'Lng'], ['driveFolderId', 'ID Folder Drive'], ['createdAt', 'Dibuat'], ['updatedAt', 'Diubah']]),
@@ -59,6 +125,7 @@ function doGet() {
 
 function doPost(e) {
   let out;
+  KATEGORI = null; KAT_DATA = null; KAT_ALIAS = {};
   try {
     const req = JSON.parse(e.postData.contents);
     const a = req.action;
@@ -236,7 +303,7 @@ function reportFolder(r) {
   }
   let p = rootFolder();
   if (STRUKTUR_FOLDER !== 'datar') {
-    p = child(p, (KATEGORI[r.kategori] || { label: 'Lainnya' }).label);
+    p = child(p, (kat()[r.kategori] || { label: 'Lainnya' }).label);
     if (STRUKTUR_FOLDER === 'kategori-bulan' && /^\d{4}-\d{2}/.test(r.tanggal || '')) {
       const y = r.tanggal.slice(0, 4); const m = +r.tanggal.slice(5, 7);
       p = child(p, y + '-' + r.tanggal.slice(5, 7) + ' ' + BULAN[m - 1]);
@@ -281,7 +348,7 @@ function loadTab(ss, t) {
   let fresh = false;
   if (!sh) {
     const first = ss.getSheets()[0];
-    if (ss.getSheets().length === 1 && first.getLastRow() === 0 && !tabs().some(function (x) { return x.title === first.getName(); })) { sh = first; sh.setName(t.title); }
+    if (ss.getSheets().length === 1 && first.getLastRow() === 0) { sh = first; sh.setName(t.title); }
     else sh = ss.insertSheet(t.title);
     fresh = true;
   }
@@ -303,6 +370,7 @@ function loadTab(ss, t) {
   t.cols.forEach(function (c) { idx[c[0]] = header.map(norm).indexOf(norm(c[1])); });
   const d = { t: t, sheet: sh, header: header, rows: rows, idx: idx, changed: changed || fresh, fresh: fresh };
   if (fresh && t.store === 'jenis') seedJenis(d);
+  if (fresh && t.store === 'kategori') seedKategori(d);
   return d;
 }
 
@@ -325,7 +393,7 @@ function toRow(d, rec, base) {
     const i = d.idx[c[0]];
     if (i < 0 || !(c[0] in rec)) return;
     let v = rec[c[0]];
-    if (c[0] === 'kategori' && d.t.store === 'jenis') v = (KATEGORI[v] || { label: v }).label;
+    if (c[0] === 'kategori' && d.t.store === 'jenis') v = (kat()[v] || { label: v }).label;
     row[i] = v === null || v === undefined ? '' : (NUM.indexOf(c[0]) >= 0 && v !== '' ? Number(v) : String(v));
   });
   return row;
@@ -345,8 +413,9 @@ function fromRow(d, row) {
   });
   if (d.t.kategori) rec.kategori = d.t.kategori;
   if (d.t.store === 'jenis') {
-    const lbl = norm(rec.kategori);
-    Object.keys(KATEGORI).forEach(function (k) { if (norm(KATEGORI[k].label) === lbl || k === lbl) rec.kategori = k; });
+    const lbl = norm(rec.kategori); const K = kat();
+    if (KAT_ALIAS[lbl]) rec.kategori = KAT_ALIAS[lbl];
+    Object.keys(K).forEach(function (k) { if (norm(K[k].label) === lbl || k === lbl) rec.kategori = k; });
   }
   return rec;
 }
@@ -369,9 +438,20 @@ function sync(req, me) {
   lock.waitLock(30000);
   try {
     const ss = spreadsheet();
-    const T = tabs().map(function (t) { return loadTab(ss, t); });
     const ch = req.changes || {};
-    if (me.role !== 'admin') { ch.jenis = []; ch.deletes = (ch.deletes || []).filter(function (x) { return x.store !== 'jenis'; }); }
+    if (me.role !== 'admin') { ch.jenis = []; ch.kategori = []; ch.deletes = (ch.deletes || []).filter(function (x) { return x.store !== 'jenis' && x.store !== 'kategori'; }); }
+    // Kategori dulu (bisa mengganti nama tab), baru tab lainnya
+    kat();
+    const katDel = (ch.deletes || []).filter(function (x) { return x.store === 'kategori'; }).map(function (x) { return x.id; });
+    if ((ch.kategori || []).length || katDel.length) applyKategori(ss, ch.kategori, katDel);
+    ch.deletes = (ch.deletes || []).filter(function (x) { return x.store !== 'kategori'; });
+    const T = tabs().map(function (t) { return loadTab(ss, t); });
+    // Setelah ganti nama kategori, tulis ulang kolom Kategori di tab Jenis Kegiatan
+    if (Object.keys(KAT_ALIAS).length) T.forEach(function (d) {
+      if (d.t.store !== 'jenis') return;
+      d.rows = d.rows.map(function (r) { return toRow(d, fromRow(d, r), r); });
+      d.changed = true;
+    });
     const byStore = function (store) { return T.filter(function (d) { return d.t.store === store; }); };
     const removeId = function (store, id, keep) {
       byStore(store).forEach(function (d) {
@@ -409,8 +489,9 @@ function sync(req, me) {
       }
       writeTab(d);
     });
-    const data = { reports: [], mahasiswa: [], jenis: [] };
+    const data = { reports: [], mahasiswa: [], jenis: [], kategori: [] };
     T.forEach(function (d) { d.rows.forEach(function (r) { data[d.t.store].push(fromRow(d, r)); }); });
+    KAT_DATA.rows.forEach(function (r) { const k = fromRow(KAT_DATA, r); if (k.id && k.label) data.kategori.push(k); });
     const res = { ok: true, data: data, time: new Date().toISOString(), user: publicUser(me) };
     if (me.role === 'admin') { res.sheetUrl = ss.getUrl(); res.folderUrl = rootFolder().getUrl(); }
     return res;

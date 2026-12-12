@@ -58,7 +58,7 @@ function detectSheetType(name) {
   const s = norm(name);
   if (s.startsWith('mhs') || s.includes('mahasiswa')) return 'mahasiswa';
   if (s.includes('kegiatan') || s.includes('promosi')) return 'promosi';
-  for (const c of CATEGORIES) if (s.startsWith(c.id)) return c.id;
+  for (const c of CATEGORIES) if (s.startsWith(c.id) || s.startsWith(norm(c.label)) || s.startsWith(norm(c.sheet))) return c.id;
   return null;
 }
 
