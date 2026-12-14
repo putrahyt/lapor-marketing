@@ -560,7 +560,7 @@ async function viewDetail(el, id) {
     </section>` : ''}
     <p class="muted small center">Dibuat ${new Date(r.createdAt).toLocaleString('id-ID')}${r.updatedAt !== r.createdAt ? ` · Diubah ${new Date(r.updatedAt).toLocaleString('id-ID')}` : ''}${r.imported ? ' · Diimpor dari Excel' : ''}</p>`;
 
-  $('#add-siswa', el)?.addEventListener('click', () => addSiswa({ sekolah: r.nama }));
+  $('#add-siswa', el)?.addEventListener('click', () => addSiswa({}));
   $('#del', el).onclick = async () => {
     if (!(await confirmDialog('Hapus laporan?', `Laporan <b>${esc(r.nama || r.alamat)}</b> akan dihapus dari aplikasi. Folder & file yang sudah ada di Google Drive tidak ikut terhapus.`, 'Hapus', true))) return;
     await markDeleted('reports', r.id);
@@ -658,14 +658,12 @@ async function viewSiswa(el) {
 // Tambah siswa: satu per satu atau banyak sekaligus (tempel dari Excel / WhatsApp)
 async function addSiswa(pre = {}) {
   const last = JSON.parse(localStorage.getItem(SISWA_LS) || '{}');
-  const sekolah = pre.sekolah || last.sekolah || ''; const kelas = pre.kelas || last.kelas || '';
-  const names = await schoolNames();
+  const sekolah = pre.sekolah || ''; const kelas = pre.kelas || last.kelas || '';
   const res = await modal({
     title: 'Tambah data siswa', wide: true,
     body: `<form class="fields" onsubmit="return false" autocomplete="off">
-      <label class="field"><span>Asal sekolah <i>*</i></span><input class="input" name="sekolah" list="dl-sek" value="${esc(sekolah)}" placeholder="Pilih atau ketik nama sekolah"></label>
+      <label class="field"><span>Asal sekolah <i>*</i></span><input class="input" name="sekolah" value="${esc(sekolah)}" placeholder="Ketik nama asal sekolah" autocomplete="off"></label>
       <label class="field"><span>Kelas <i>*</i></span><input class="input" name="kelas" value="${esc(kelas)}" placeholder="mis. XII IPA 1"></label>
-      <datalist id="dl-sek">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
       <div class="seg field-full" role="tablist"><label class="seg-item"><input type="radio" name="mode" value="satu" checked><span>Satu siswa</span></label><label class="seg-item"><input type="radio" name="mode" value="banyak"><span>Banyak sekaligus</span></label></div>
       <div class="field-full fields m-satu">
         <label class="field field-full"><span>Nama siswa <i>*</i></span><input class="input" name="nama"></label>
@@ -700,7 +698,7 @@ async function addSiswa(pre = {}) {
     } }],
   });
   if (!res) return;
-  localStorage.setItem(SISWA_LS, JSON.stringify(res.base));
+  localStorage.setItem(SISWA_LS, JSON.stringify({ kelas: res.base.kelas }));
   const now = new Date().toISOString();
   await db.putMany('siswa', res.list.map((x) => ({ id: uid(), ...res.base, ...x, petugas: petugasName(), createdAt: now, updatedAt: now, dirty: true })));
   toast(res.list.length > 1 ? `${res.list.length} siswa ditambahkan ke ${res.base.sekolah} kelas ${res.base.kelas}` : `${res.list[0].nama} ditambahkan`, 'success');
@@ -724,16 +722,14 @@ function parseSiswaList(txt) {
 
 async function editSiswa(x) {
   if (!x) return;
-  const names = await schoolNames();
   const wa = waLink(x.wa);
   const res = await modal({
     title: x.nama,
     body: `${wa ? `<div class="row gap wrap mb"><a class="btn btn-wa" href="${wa}" target="_blank" rel="noopener">${icon('wa')}Chat WhatsApp</a><a class="btn btn-ghost" href="tel:${esc(String(x.wa).replace(/[^\d+]/g, ''))}">${icon('phone')}Telepon</a></div>` : ''}
       <form class="fields" onsubmit="return false" autocomplete="off">
       <label class="field field-full"><span>Nama siswa</span><input class="input" name="nama" value="${esc(x.nama)}"></label>
-      <label class="field"><span>Asal sekolah</span><input class="input" name="sekolah" list="dl-sek2" value="${esc(x.sekolah)}"></label>
+      <label class="field"><span>Asal sekolah</span><input class="input" name="sekolah" value="${esc(x.sekolah)}" autocomplete="off"></label>
       <label class="field"><span>Kelas</span><input class="input" name="kelas" value="${esc(x.kelas)}"></label>
-      <datalist id="dl-sek2">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
       <label class="field"><span>No WhatsApp</span><input class="input" name="wa" type="tel" value="${esc(x.wa)}"></label>
       <label class="field"><span>Alamat</span><input class="input" name="alamat" value="${esc(x.alamat)}"></label>
       <label class="field field-full"><span>Keterangan</span><input class="input" name="keterangan" value="${esc(x.keterangan || '')}" placeholder="mis. minat jurusan, sudah dihubungi"></label></form>`,
