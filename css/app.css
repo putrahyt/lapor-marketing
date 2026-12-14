@@ -462,3 +462,58 @@ body.locked .app { visibility: hidden; }
 .icon-pick input:focus-visible + span { outline: 2px solid var(--primary); }
 .stat-val { margin-top: auto; }
 @media (max-width: 560px) { .stats .stat-label .ic { display: none; } .stats .stat-label { font-size: 12px; } }
+
+/* ===== v2.7: tampilan lebih rapi & data siswa ===== */
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
+.page-head h2 { margin: 0 0 4px; font-size: 22px; }
+.page-head p { margin: 0; }
+.search-row { display: flex; gap: 10px; align-items: center; }
+.search-row .search { flex: 1; min-width: 0; }
+.filter-toggle { display: none; position: relative; }
+.filter-toggle .badge { margin-left: 2px; }
+.filters .filter-row.filter-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.group-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.group-head .link { margin-top: 12px; display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; cursor: pointer; }
+.group-head .link .ic { width: 15px; height: 15px; }
+.avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none; font-weight: 700; background: var(--primary-soft); color: var(--primary-ink); }
+.siswa-item .item-main { cursor: pointer; }
+.siswa-act { gap: 6px; flex: none; }
+.btn-wa { background: #25d366; border-color: #25d366; color: #fff; }
+.btn-wa:hover { background: #1ebe5a; border-color: #1ebe5a; color: #fff; }
+.btn-wa .ic { color: #fff; }
+.siswa-card { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.siswa-card h3 { margin: 0 0 2px; font-size: 16px; }
+.siswa-card p { margin: 0; }
+.mb { margin-bottom: 14px; }
+.hidden-btn { display: none !important; }
+.modal .list .item { width: 100%; text-align: left; background: none; border: 0; border-radius: 12px; cursor: pointer; font: inherit; color: inherit; }
+.modal .list .item:hover { background: var(--surface-2); }
+.empty .row.center { justify-content: center; }
+@media (max-width: 860px) {
+  body.sync-ok .sync-strip { display: none; }
+  body[data-page="input"] .bottom-nav, body[data-page="edit"] .bottom-nav { display: none; }
+  body[data-page="input"] .form-actions, body[data-page="edit"] .form-actions { bottom: 0; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  body[data-page="input"] .view, body[data-page="edit"] .view { padding-bottom: 24px; }
+  .filter-toggle { display: inline-flex; flex: none; }
+  .filters:not(.open) .filter-row:not(.filter-2) { display: none; }
+  .page-head { margin-bottom: 12px; }
+  .page-head h2 { font-size: 19px; }
+  .page-head .page-actions { width: 100%; }
+  .page-head .page-actions .btn { flex: 1; }
+  .siswa-act .btn-wa span { display: none; }
+  .siswa-act .btn-wa { width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 50%; }
+}
+
+[hidden] { display: none !important; }
+.school-title { display: flex; align-items: center; gap: 8px; font-size: 16px; margin: 22px 0 2px; }
+.school-title .ic { color: var(--primary-ink); }
+.result-count + .school-title { margin-top: 8px; }
+h4.group-title { font-size: 14px; margin: 12px 0 8px; }
+
+@media (max-width: 560px) {
+  .cat-card { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; row-gap: 0; align-items: center; padding: 10px 12px; min-height: 0; }
+  .cat-card .cat-ic { grid-row: 1 / span 2; width: 34px; height: 34px; }
+  .cat-card .cat-name { font-size: 13px; padding-right: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cat-card b { font-size: 20px; line-height: 1.15; }
+  .cat-card .cat-add { top: 50%; transform: translateY(-50%); right: 6px; }
+}

@@ -4,7 +4,7 @@ import { server, reportFolderName, makeSetupLink, parseSetup } from './server.js
 import { syncAll, pendingCount, onSyncChange, isSyncing } from './sync.js';
 import { syncData, isDataSyncing, markDeleted, SPREADSHEET_NAME } from './datasync.js';
 import { readWorkbook, exportWorkbook, reportKey, periodText } from './excel.js';
-import { icon, esc, $, $$, fmtTgl, today, fmtSize, toast, modal, confirmDialog, compressImage, makeThumb, slug } from './ui.js';
+import { icon, esc, $, $$, fmtTgl, today, fmtSize, toast, modal, confirmDialog, compressImage, makeThumb, slug, waLink } from './ui.js';
 
 let settings = { ...DEFAULT_SETTINGS };
 let deferredInstall = null;
@@ -84,6 +84,7 @@ async function updateSyncBadge() {
   else if (!server.isConfigured(settings)) txt = 'Koneksi Drive belum diatur';
   else txt = n ? `${n} perubahan menunggu sinkron` : `Tersinkron${lastTxt}`;
   setSyncText(txt);
+  document.body.classList.toggle('sync-ok', online && !n && server.isConfigured(settings));
   $$('.sync-dot').forEach((el) => { el.dataset.state = !online ? 'off' : n ? 'warn' : server.isConfigured(settings) ? 'ok' : 'idle'; });
 }
 onSyncChange(updateSyncBadge);
@@ -96,6 +97,7 @@ const ROUTES = {
   riwayat: { title: 'Riwayat Laporan', render: viewRiwayat },
   laporan: { title: 'Detail Laporan', render: viewDetail },
   rekap: { title: 'Rekap & Export', render: viewRekap },
+  siswa: { title: 'Data Siswa', render: viewSiswa },
   pengaturan: { title: 'Pengaturan', render: viewSettings },
   kategori: { title: 'Kategori Kunjungan', render: viewKategori },
   jenis: { title: 'Jenis Kegiatan', render: viewJenis },
@@ -109,7 +111,8 @@ async function route() {
   revokeUrls();
   $('#tip').hidden = true;
   $('#more-sheet').classList.remove('open');
-  $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === name || (name === 'edit' && a.dataset.nav === 'input') || (name === 'laporan' && a.dataset.nav === 'riwayat')));
+  $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === name || (name === 'edit' && a.dataset.nav === 'input') || (name === 'laporan' && a.dataset.nav === 'riwayat') || (a.dataset.nav === 'more' && ['rekap', 'pengaturan', 'kategori', 'jenis'].includes(name))));
+  document.body.dataset.page = name;
   $('#page-title').textContent = r.title;
   document.title = `${r.title} · Laporan Marketing`;
   $('#back-btn').hidden = !['laporan', 'edit', 'jenis', 'kategori'].includes(name);
@@ -131,7 +134,8 @@ async function route() {
 
 /* ---------------- Dashboard ---------------- */
 async function viewDashboard(el) {
-  const [reports, files, mhs] = await Promise.all([db.all('reports'), db.all('files'), db.all('mahasiswa')]);
+  const [reports, files, siswaAll] = await Promise.all([db.all('reports'), db.all('files'), db.all('siswa')]);
+  const nSiswa = siswaAll.length;
   const ys = years(reports);
   const y = +(qs().get('tahun') || ys[0]);
   const inYear = reports.filter((r) => r.tanggal?.startsWith(String(y)));
@@ -173,7 +177,7 @@ async function viewDashboard(el) {
     <div class="stats">
       <div class="stat"><span class="stat-label">${icon('calendar')}Total kegiatan ${y}</span><b class="stat-val">${inYear.length}</b></div>
       <div class="stat"><span class="stat-label">${icon('chart')}Bulan ini</span><b class="stat-val">${thisMonth}</b></div>
-      <div class="stat"><span class="stat-label">${icon('cloudUp')}Menunggu upload</span><b class="stat-val">${pend}</b></div>
+      <a class="stat" href="#/siswa"><span class="stat-label">${icon('student')}Data siswa</span><b class="stat-val">${nSiswa}</b></a>
     </div>
     <div class="section-head"><h3 class="section-title">Kategori kunjungan ${y}</h3><a class="link small admin-only" href="#/kategori">${icon('edit')}Kelola kategori</a></div>
     <div class="cat-grid">
@@ -230,7 +234,7 @@ function reportRow(r, files) {
     </span>
     <span class="item-meta">
       <span class="item-date">${fmtTgl(r.tanggal, 'short')}</span>
-      <span class="pill pill-${files.length ? st.cls : hasLink ? 'ok' : 'muted'}">${icon(files.length ? st.ic : hasLink ? 'cloudCheck' : 'file')}${files.length ? st.label : r.jumlahFile ? `${r.jumlahFile} di Drive` : hasLink ? 'Ada link' : 'Tanpa file'}</span>
+      ${files.length || hasLink ? `<span class="pill pill-${files.length ? st.cls : 'ok'}">${icon(files.length ? st.ic : 'cloudCheck')}${files.length ? st.label : r.jumlahFile ? `${r.jumlahFile} foto` : 'Ada foto'}</span>` : ''}
     </span></a>`;
 }
 
@@ -440,7 +444,8 @@ async function viewRiwayat(el) {
 
   el.innerHTML = `
     <div class="filters card">
-      <div class="search">${icon('search')}<input class="input" id="f-q" type="search" placeholder="Cari nama, alamat, kontak, jenis kegiatan…" value="${esc(f.q)}"></div>
+      <div class="search-row"><div class="search">${icon('search')}<input class="input" id="f-q" type="search" placeholder="Cari nama, alamat, kontak, jenis kegiatan…" value="${esc(f.q)}"></div>
+        <button class="btn btn-ghost filter-toggle" id="f-toggle" aria-expanded="false">${icon('filter')}<span>Filter</span><b class="badge" ${[f.kategori, f.tahun, f.bulan, f.status].filter(Boolean).length ? '' : 'hidden'}>${[f.kategori, f.tahun, f.bulan, f.status].filter(Boolean).length}</b></button></div>
       <div class="filter-row">
         <select class="input" id="f-kat" aria-label="Kategori"><option value="">Semua kategori</option>${CATEGORIES.map((c) => `<option value="${c.id}" ${f.kategori === c.id ? 'selected' : ''}>${c.label}</option>`).join('')}</select>
         <select class="input" id="f-tahun" aria-label="Tahun"><option value="">Semua tahun</option>${ys.map((y) => `<option ${String(y) === f.tahun ? 'selected' : ''}>${y}</option>`).join('')}</select>
@@ -480,7 +485,8 @@ async function viewRiwayat(el) {
   };
   let t;
   $('#f-q', el).oninput = () => { clearTimeout(t); t = setTimeout(apply, 200); };
-  $$('select', el).forEach((s) => { s.onchange = apply; });
+  $$('select', el).forEach((s) => { s.onchange = () => { apply(); const n = $$('select', el).filter((x) => x.value).length; const b = $('#f-toggle .badge', el); b.textContent = n; b.hidden = !n; }; });
+  $('#f-toggle', el).onclick = () => { const c = $('.filters', el).classList.toggle('open'); $('#f-toggle', el).setAttribute('aria-expanded', c); };
   apply();
 }
 
@@ -491,7 +497,8 @@ async function viewDetail(el, id) {
   const files = await db.byIndex('files', 'reportId', id);
   const c = catById(r.kategori);
   const st = fileStatus(files);
-  const wa = r.noHp ? r.noHp.split(/[/,]/)[0].replace(/\D/g, '').replace(/^0/, '62') : '';
+  const wa = waLink(r.noHp);
+  const nSiswa = r.kategori === 'sekolah' ? (await db.all('siswa')).filter((x) => norm(x.sekolah) === norm(r.nama)).length : 0;
   const row = (label, v, extra = '') => v ? `<div class="kv"><dt>${label}</dt><dd>${esc(v)}${extra}</dd></div>` : '';
 
   el.innerHTML = `
@@ -525,7 +532,7 @@ async function viewDetail(el, id) {
         </dl>
         ${r.noHp ? `<div class="row gap wrap mt">
           <a class="btn btn-ghost" href="tel:${esc(r.noHp.split(/[/,]/)[0].trim())}">${icon('phone')}Telepon</a>
-          <a class="btn btn-ghost" target="_blank" rel="noopener" href="https://wa.me/${wa}">${icon('chat')}WhatsApp</a></div>` : ''}
+          ${wa ? `<a class="btn btn-wa" target="_blank" rel="noopener" href="${wa}">${icon('wa')}WhatsApp</a>` : ''}</div>` : ''}
       </section>
       <section class="card">
         <div class="card-head"><h3>Dokumentasi</h3><span class="pill pill-${st.cls}">${icon(st.ic)}${st.label}</span></div>
@@ -546,8 +553,14 @@ async function viewDetail(el, id) {
         ${files.some((f) => f.status === 'error') ? `<p class="small danger-text mt">${esc(files.find((f) => f.status === 'error').error)}</p>` : ''}
       </section>
     </div>
+    ${r.kategori === 'sekolah' ? `<section class="card siswa-card">
+      <span class="item-ic lg">${icon('student')}</span>
+      <div class="grow"><h3>Data siswa ${esc(r.nama || '')}</h3><p class="muted small">${nSiswa ? `${nSiswa} siswa tersimpan` : 'Belum ada data siswa dari sekolah ini'}</p></div>
+      <div class="row gap wrap">${nSiswa ? `<a class="btn btn-ghost" href="#/siswa?sekolah=${encodeURIComponent(r.nama || '')}">Lihat</a>` : ''}<button class="btn btn-primary" id="add-siswa">${icon('plus')}Tambah siswa</button></div>
+    </section>` : ''}
     <p class="muted small center">Dibuat ${new Date(r.createdAt).toLocaleString('id-ID')}${r.updatedAt !== r.createdAt ? ` · Diubah ${new Date(r.updatedAt).toLocaleString('id-ID')}` : ''}${r.imported ? ' · Diimpor dari Excel' : ''}</p>`;
 
+  $('#add-siswa', el)?.addEventListener('click', () => addSiswa({ sekolah: r.nama }));
   $('#del', el).onclick = async () => {
     if (!(await confirmDialog('Hapus laporan?', `Laporan <b>${esc(r.nama || r.alamat)}</b> akan dihapus dari aplikasi. Folder & file yang sudah ada di Google Drive tidak ikut terhapus.`, 'Hapus', true))) return;
     await markDeleted('reports', r.id);
@@ -557,6 +570,250 @@ async function viewDetail(el, id) {
     toast('Laporan dihapus', 'success');
     go('#/riwayat');
   };
+}
+
+/* ---------------- Data siswa per sekolah & kelas ---------------- */
+const SISWA_LS = 'siswa-last';
+const sortKelas = (a, b) => String(a).localeCompare(String(b), 'id', { numeric: true });
+async function schoolNames() {
+  const [reports, siswa] = await Promise.all([db.all('reports'), db.all('siswa')]);
+  const m = new Map();
+  [...reports.filter((r) => r.kategori === 'sekolah').map((r) => r.nama), ...siswa.map((x) => x.sekolah)]
+    .filter(Boolean).forEach((n) => { const k = norm(n); if (!m.has(k)) m.set(k, n.trim()); });
+  return [...m.values()].sort((a, b) => a.localeCompare(b));
+}
+function siswaRow(x) {
+  const wa = waLink(x.wa);
+  return `<div class="item siswa-item" data-id="${x.id}">
+    <span class="avatar">${esc((x.nama || '?').trim().charAt(0).toUpperCase())}</span>
+    <span class="item-main" data-edit><span class="item-title">${esc(x.nama)}</span>
+      <span class="item-sub">${[x.alamat, x.wa].filter(Boolean).map(esc).join(' · ') || '<i>Belum ada alamat / WA</i>'}</span></span>
+    <span class="row siswa-act">
+      ${wa ? `<a class="btn btn-wa btn-sm" href="${wa}" target="_blank" rel="noopener" aria-label="Chat WhatsApp ${esc(x.nama)}">${icon('wa')}<span>WhatsApp</span></a>
+      <a class="icon-btn" href="tel:${esc(String(x.wa).replace(/[^\d+]/g, ''))}" aria-label="Telepon ${esc(x.nama)}">${icon('phone')}</a>` : ''}
+    </span></div>`;
+}
+async function viewSiswa(el) {
+  const all = await db.all('siswa');
+  const q = qs();
+  const f = { q: q.get('q') || '', sekolah: q.get('sekolah') || '', kelas: q.get('kelas') || '' };
+  const sekolahList = [...new Set(all.map((x) => x.sekolah).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  if (f.sekolah && !sekolahList.some((n) => norm(n) === norm(f.sekolah))) sekolahList.unshift(f.sekolah);
+  const kelasOf = (sek) => [...new Set(all.filter((x) => !sek || norm(x.sekolah) === norm(sek)).map((x) => x.kelas).filter(Boolean))].sort(sortKelas);
+
+  el.innerHTML = `
+    <div class="page-head">
+      <div><h2>Data siswa</h2><p class="muted">Nama, alamat & WhatsApp siswa per sekolah dan kelas. Ketuk <b>WhatsApp</b> untuk langsung chat.</p></div>
+      <div class="row gap wrap page-actions">
+        <button class="btn btn-ghost" id="s-more">${icon('upload')}Impor / Export</button>
+        <button class="btn btn-primary" id="s-add">${icon('plus')}Tambah siswa</button>
+      </div>
+    </div>
+    <div class="filters card">
+      <div class="search">${icon('search')}<input class="input" id="s-q" type="search" placeholder="Cari nama, alamat, atau nomor…" value="${esc(f.q)}"></div>
+      <div class="filter-row filter-2">
+        <select class="input" id="s-sek" aria-label="Sekolah"><option value="">Semua sekolah</option>${sekolahList.map((n) => `<option ${norm(n) === norm(f.sekolah) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+        <select class="input" id="s-kls" aria-label="Kelas"><option value="">Semua kelas</option>${kelasOf(f.sekolah).map((k) => `<option ${k === f.kelas ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>
+      </div>
+    </div>
+    <div id="s-results"></div>`;
+
+  const apply = () => {
+    const term = $('#s-q', el).value.toLowerCase().trim(); const sek = $('#s-sek', el).value; const kls = $('#s-kls', el).value;
+    history.replaceState(null, '', `#/siswa?${new URLSearchParams(Object.entries({ q: term, sekolah: sek, kelas: kls }).filter(([, v]) => v))}`);
+    const list = all.filter((x) => (!sek || norm(x.sekolah) === norm(sek)) && (!kls || x.kelas === kls)
+      && (!term || [x.nama, x.alamat, x.wa, x.kelas, x.sekolah].join(' ').toLowerCase().includes(term)));
+    const groups = new Map();
+    list.sort((a, b) => a.sekolah.localeCompare(b.sekolah) || sortKelas(a.kelas, b.kelas) || a.nama.localeCompare(b.nama))
+      .forEach((x) => { const k = `${x.sekolah}\u0000${x.kelas || '-'}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); });
+    let prevSek = null;
+    $('#s-results', el).innerHTML = list.length
+      ? `<p class="muted small result-count">${list.length} siswa</p>` + [...groups.entries()].map(([k, xs]) => {
+        const [sekolah, kelas] = k.split('\u0000');
+        const head = sekolah !== prevSek ? `<h3 class="school-title">${icon('school')}<span>${esc(sekolah)}</span></h3>` : '';
+        prevSek = sekolah;
+        return `${head}<div class="group-head"><h4 class="group-title">Kelas ${esc(kelas)} <span class="muted">· ${xs.length} siswa</span></h4>
+          <button class="link small" data-addto="${esc(sekolah)}" data-kelas="${esc(kelas === '-' ? '' : kelas)}">${icon('plus')}Tambah</button></div>
+          <div class="card list">${xs.map(siswaRow).join('')}</div>`;
+      }).join('')
+      : `<div class="empty">${icon('student')}<p>${all.length ? 'Tidak ada siswa yang cocok.' : 'Belum ada data siswa.<br>Tambahkan satu per satu, atau tempel daftar dari Excel sekaligus.'}</p>
+          <div class="row gap wrap center"><button class="btn btn-primary" data-empty-add>${icon('plus')}Tambah siswa</button></div></div>`;
+  };
+  let t;
+  $('#s-q', el).oninput = () => { clearTimeout(t); t = setTimeout(apply, 200); };
+  $('#s-sek', el).onchange = () => { go(`#/siswa?sekolah=${encodeURIComponent($('#s-sek', el).value)}`); };
+  $('#s-kls', el).onchange = apply;
+  const addFlow = (sekolah, kelas) => addSiswa({ sekolah: sekolah ?? $('#s-sek', el).value, kelas: kelas ?? $('#s-kls', el).value });
+  $('#s-add', el).onclick = () => addFlow();
+  $('#s-more', el).onclick = () => siswaMenu(all, $('#s-sek', el).value);
+  $('#s-results', el).addEventListener('click', (e) => {
+    if (e.target.closest('[data-empty-add]')) return addFlow();
+    const a = e.target.closest('[data-addto]'); if (a) return addFlow(a.dataset.addto, a.dataset.kelas);
+    const it = e.target.closest('[data-edit]'); if (it) editSiswa(all.find((x) => x.id === it.closest('[data-id]').dataset.id));
+  });
+  apply();
+}
+
+// Tambah siswa: satu per satu atau banyak sekaligus (tempel dari Excel / WhatsApp)
+async function addSiswa(pre = {}) {
+  const last = JSON.parse(localStorage.getItem(SISWA_LS) || '{}');
+  const sekolah = pre.sekolah || last.sekolah || ''; const kelas = pre.kelas || last.kelas || '';
+  const names = await schoolNames();
+  const res = await modal({
+    title: 'Tambah data siswa', wide: true,
+    body: `<form class="fields" onsubmit="return false" autocomplete="off">
+      <label class="field"><span>Asal sekolah <i>*</i></span><input class="input" name="sekolah" list="dl-sek" value="${esc(sekolah)}" placeholder="Pilih atau ketik nama sekolah"></label>
+      <label class="field"><span>Kelas <i>*</i></span><input class="input" name="kelas" value="${esc(kelas)}" placeholder="mis. XII IPA 1"></label>
+      <datalist id="dl-sek">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
+      <div class="seg field-full" role="tablist"><label class="seg-item"><input type="radio" name="mode" value="satu" checked><span>Satu siswa</span></label><label class="seg-item"><input type="radio" name="mode" value="banyak"><span>Banyak sekaligus</span></label></div>
+      <div class="field-full fields m-satu">
+        <label class="field field-full"><span>Nama siswa <i>*</i></span><input class="input" name="nama"></label>
+        <label class="field"><span>No WhatsApp</span><input class="input" name="wa" type="tel" inputmode="tel" placeholder="08xxxxxxxxxx"></label>
+        <label class="field"><span>Alamat</span><input class="input" name="alamat"></label>
+      </div>
+      <div class="field-full m-banyak" hidden>
+        <label class="field"><span>Daftar siswa (satu siswa per baris)</span>
+          <textarea class="input" name="daftar" rows="8" placeholder="Nama, Alamat, No WA&#10;Budi Santoso, Jl. Melati 3, 081234567890&#10;Siti Aminah, Jl. Mawar 5, 082233445566"></textarea>
+          <small class="muted">Bisa salin 3 kolom (Nama, Alamat, No WA) dari Excel lalu tempel di sini. Urutan kolom: Nama, Alamat, No WA.</small></label>
+        <p class="small muted" id="b-prev"></p>
+      </div></form>`,
+    onOpen: (w) => {
+      const f = $('form', w);
+      const sync = () => { const b = f.mode.value === 'banyak'; $('.m-satu', w).hidden = b; $('.m-banyak', w).hidden = !b; };
+      $$('[name=mode]', w).forEach((r) => { r.onchange = sync; });
+      f.daftar.oninput = () => { const n = parseSiswaList(f.daftar.value).length; $('#b-prev', w).textContent = n ? `${n} siswa terbaca` : ''; };
+      setTimeout(() => (sekolah ? (kelas ? f.nama : f.kelas) : f.sekolah).focus(), 60);
+    },
+    actions: [{ label: 'Batal', value: null }, { label: 'Simpan', value: (w) => {
+      const f = $('form', w);
+      const base = { sekolah: f.sekolah.value.trim(), kelas: f.kelas.value.trim() };
+      if (!base.sekolah) { invalid(f.sekolah, 'Isi asal sekolah'); return false; }
+      if (!base.kelas) { invalid(f.kelas, 'Isi kelas'); return false; }
+      if (f.mode.value === 'banyak') {
+        const list = parseSiswaList(f.daftar.value);
+        if (!list.length) { invalid(f.daftar, 'Tempel daftar siswa dulu'); return false; }
+        return { base, list };
+      }
+      if (!f.nama.value.trim()) { invalid(f.nama, 'Isi nama siswa'); return false; }
+      return { base, list: [{ nama: f.nama.value.trim(), alamat: f.alamat.value.trim(), wa: f.wa.value.trim() }], again: true };
+    } }],
+  });
+  if (!res) return;
+  localStorage.setItem(SISWA_LS, JSON.stringify(res.base));
+  const now = new Date().toISOString();
+  await db.putMany('siswa', res.list.map((x) => ({ id: uid(), ...res.base, ...x, petugas: petugasName(), createdAt: now, updatedAt: now, dirty: true })));
+  toast(res.list.length > 1 ? `${res.list.length} siswa ditambahkan ke ${res.base.sekolah} kelas ${res.base.kelas}` : `${res.list[0].nama} ditambahkan`, 'success');
+  scheduleSync();
+  go(`#/siswa?sekolah=${encodeURIComponent(res.base.sekolah)}&kelas=${encodeURIComponent(res.base.kelas)}`);
+  if (location.hash.startsWith('#/siswa')) route();
+}
+
+function parseSiswaList(txt) {
+  const isHp = (v) => /^[+\d][\d\s().-]{7,}$/.test(String(v).trim());
+  return String(txt || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+    let parts = line.includes('\t') ? line.split('\t') : line.includes(';') ? line.split(';') : line.includes('|') ? line.split('|') : line.split(',');
+    parts = parts.map((p) => p.trim()).filter((p, i, a) => p || i < a.length - 1);
+    let wa = '';
+    if (parts.length > 1 && isHp(parts[parts.length - 1])) wa = parts.pop();
+    else { const m = line.match(/(\+?62|0)8[\d\s-]{7,}/); if (m) { wa = m[0]; parts = parts.map((p) => p.replace(m[0], '').trim()).filter(Boolean); } }
+    const nama = (parts.shift() || '').replace(/^\d+[.)]\s*/, '');
+    return { nama, alamat: parts.join(', '), wa: wa.replace(/\s+/g, '') };
+  }).filter((x) => x.nama && !/^nama( siswa)?$/i.test(x.nama));
+}
+
+async function editSiswa(x) {
+  if (!x) return;
+  const names = await schoolNames();
+  const wa = waLink(x.wa);
+  const res = await modal({
+    title: x.nama,
+    body: `${wa ? `<div class="row gap wrap mb"><a class="btn btn-wa" href="${wa}" target="_blank" rel="noopener">${icon('wa')}Chat WhatsApp</a><a class="btn btn-ghost" href="tel:${esc(String(x.wa).replace(/[^\d+]/g, ''))}">${icon('phone')}Telepon</a></div>` : ''}
+      <form class="fields" onsubmit="return false" autocomplete="off">
+      <label class="field field-full"><span>Nama siswa</span><input class="input" name="nama" value="${esc(x.nama)}"></label>
+      <label class="field"><span>Asal sekolah</span><input class="input" name="sekolah" list="dl-sek2" value="${esc(x.sekolah)}"></label>
+      <label class="field"><span>Kelas</span><input class="input" name="kelas" value="${esc(x.kelas)}"></label>
+      <datalist id="dl-sek2">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
+      <label class="field"><span>No WhatsApp</span><input class="input" name="wa" type="tel" value="${esc(x.wa)}"></label>
+      <label class="field"><span>Alamat</span><input class="input" name="alamat" value="${esc(x.alamat)}"></label>
+      <label class="field field-full"><span>Keterangan</span><input class="input" name="keterangan" value="${esc(x.keterangan || '')}" placeholder="mis. minat jurusan, sudah dihubungi"></label></form>`,
+    actions: [{ label: 'Hapus', value: 'delete', cls: 'btn-ghost btn-danger-text' }, { label: 'Batal', value: null }, { label: 'Simpan', value: (w) => {
+      const f = $('form', w); const v = Object.fromEntries(['nama', 'sekolah', 'kelas', 'wa', 'alamat', 'keterangan'].map((k) => [k, f[k].value.trim()]));
+      if (!v.nama) { invalid(f.nama, 'Nama wajib diisi'); return false; }
+      return v;
+    } }],
+  });
+  if (!res) return;
+  if (res === 'delete') {
+    if (!(await confirmDialog('Hapus siswa?', `Hapus <b>${esc(x.nama)}</b> dari data siswa?`, 'Hapus', true))) return;
+    await markDeleted('siswa', x.id); await db.del('siswa', x.id); toast('Data siswa dihapus', 'success');
+  } else { await db.put('siswa', { ...x, ...res, updatedAt: new Date().toISOString(), dirty: true }); toast('Data siswa disimpan', 'success'); }
+  scheduleSync(); route();
+}
+
+async function siswaMenu(all, sekolah) {
+  const res = await modal({
+    title: 'Impor / Export data siswa',
+    body: `<div class="list">
+      <button class="item" data-v="import"><span class="item-ic">${icon('upload')}</span><span class="item-main"><span class="item-title">Impor dari file Excel</span><span class="item-sub">Kolom: Sekolah, Kelas, Nama, Alamat, No WA</span></span></button>
+      <button class="item" data-v="export"><span class="item-ic">${icon('download')}</span><span class="item-main"><span class="item-title">Unduh ke Excel</span><span class="item-sub">${sekolah ? esc(sekolah) : 'Semua sekolah'} · satu sheet per sekolah</span></span></button></div>`,
+    onOpen: (w) => $$('[data-v]', w).forEach((b) => { b.onclick = () => { w.dataset.pick = b.dataset.v; $('[data-i="1"]', w).click(); }; }),
+    actions: [{ label: 'Tutup', value: null }, { label: 'Pilih', value: (w) => w.dataset.pick || false, cls: 'hidden-btn' }],
+  });
+  if (res === 'export') exportSiswa(all.filter((x) => !sekolah || norm(x.sekolah) === norm(sekolah)), sekolah);
+  if (res === 'import') importSiswa();
+}
+
+function exportSiswa(list, sekolah) {
+  if (!list.length) return toast('Belum ada data siswa', 'error');
+  const wb = XLSX.utils.book_new(); const used = new Set();
+  const bySek = new Map(); list.forEach((x) => { if (!bySek.has(x.sekolah)) bySek.set(x.sekolah, []); bySek.get(x.sekolah).push(x); });
+  for (const [sek, xs] of [...bySek.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    xs.sort((a, b) => sortKelas(a.kelas, b.kelas) || a.nama.localeCompare(b.nama));
+    const aoa = [[`DATA SISWA ${sek.toUpperCase()}`], ['No', 'Kelas', 'Nama Siswa', 'Alamat', 'No WhatsApp', 'Link WhatsApp', 'Keterangan']];
+    xs.forEach((x, i) => aoa.push([i + 1, x.kelas, x.nama, x.alamat, x.wa, waLink(x.wa), x.keterangan || '']));
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [{ wch: 5 }, { wch: 12 }, { wch: 30 }, { wch: 36 }, { wch: 16 }, { wch: 28 }, { wch: 24 }];
+    xs.forEach((x, i) => { const l = waLink(x.wa); if (l) ws[XLSX.utils.encode_cell({ r: i + 2, c: 5 })].l = { Target: l }; });
+    let name = sek.replace(/[\\/?*[\]:]/g, ' ').slice(0, 28) || 'Sekolah'; let n = 2; while (used.has(name)) name = name.slice(0, 26) + ' ' + n++;
+    used.add(name); XLSX.utils.book_append_sheet(wb, ws, name);
+  }
+  XLSX.writeFile(wb, `Data Siswa ${sekolah || 'Semua Sekolah'} ${today()}.xlsx`);
+  toast('File Excel diunduh', 'success');
+}
+
+function importSiswa() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.xlsx,.xls,.csv';
+  inp.onchange = async () => {
+    const file = inp.files[0]; if (!file) return;
+    try {
+      const wb = XLSX.read(await file.arrayBuffer());
+      const out = [];
+      for (const sn of wb.SheetNames) {
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '' });
+        const hi = rows.findIndex((r) => r.some((c) => /nama/i.test(String(c))));
+        if (hi < 0) continue;
+        const h = rows[hi].map((c) => norm(c));
+        const col = (re) => h.findIndex((c) => re.test(c));
+        const ci = { nama: col(/^nama( siswa)?$|nama siswa|^nama/), kelas: col(/kelas/), sekolah: col(/sekolah/), alamat: col(/alamat/), wa: col(/wa|whatsapp|hp|telp|telepon|kontak/), ket: col(/ket/) };
+        const sheetSek = /siswa/i.test(sn) ? '' : sn;
+        const title = String(rows[0]?.[0] || ''); const tSek = /data siswa (.+)/i.exec(title)?.[1] || '';
+        rows.slice(hi + 1).forEach((r) => {
+          const nama = String(r[ci.nama] ?? '').trim(); if (!nama) return;
+          out.push({ nama, kelas: String(ci.kelas >= 0 ? r[ci.kelas] : '').trim(), sekolah: String(ci.sekolah >= 0 ? r[ci.sekolah] : '').trim() || tSek || sheetSek,
+            alamat: String(ci.alamat >= 0 ? r[ci.alamat] : '').trim(), wa: String(ci.wa >= 0 ? r[ci.wa] : '').trim(), keterangan: String(ci.ket >= 0 ? r[ci.ket] : '').trim() });
+        });
+      }
+      if (!out.length) return toast('Tidak menemukan kolom "Nama" di file ini', 'error', 6000);
+      const existing = new Set((await db.all('siswa')).map((x) => `${norm(x.sekolah)}|${norm(x.kelas)}|${norm(x.nama)}`));
+      const fresh = out.filter((x) => x.sekolah && !existing.has(`${norm(x.sekolah)}|${norm(x.kelas)}|${norm(x.nama)}`));
+      const noSek = out.filter((x) => !x.sekolah).length;
+      if (!(await confirmDialog('Impor data siswa?', `${fresh.length} siswa baru akan ditambahkan.${out.length - fresh.length - noSek ? ` ${out.length - fresh.length - noSek} sudah ada (dilewati).` : ''}${noSek ? ` ${noSek} baris tanpa nama sekolah dilewati.` : ''}`, 'Impor'))) return;
+      const now = new Date().toISOString();
+      await db.putMany('siswa', fresh.map((x) => ({ id: uid(), ...x, petugas: petugasName(), createdAt: now, updatedAt: now, dirty: true })));
+      toast(`${fresh.length} siswa diimpor`, 'success'); scheduleSync(); route();
+    } catch (e) { toast('File tidak bisa dibaca: ' + e.message, 'error'); }
+  };
+  inp.click();
 }
 
 /* ---------------- Rekap & Export ---------------- */

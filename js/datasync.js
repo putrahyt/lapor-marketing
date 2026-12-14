@@ -5,7 +5,7 @@ import { server } from './server.js';
 import { parseTanggal } from './excel.js';
 
 export const SPREADSHEET_NAME = 'Data Aplikasi Lapor Marketing';
-export const STORES = ['reports', 'mahasiswa', 'jenis', 'kategori'];
+export const STORES = ['reports', 'mahasiswa', 'jenis', 'kategori', 'siswa'];
 const LOCAL_ONLY = ['dirty', 'syncedAt', 'needsFolderSync', 'imported', 'seed'];
 
 let running = false;
@@ -62,7 +62,7 @@ export async function syncData(settings) {
         delete merged.seed;
         if (!merged.createdAt) merged.createdAt = now;
         if (!merged.updatedAt) merged.updatedAt = merged.createdAt;
-        if (!old || JSON.stringify(stripMeta(old)) !== JSON.stringify(stripMeta(merged))) { puts.push(merged); if (s === 'reports' || s === 'mahasiswa') pulled++; }
+        if (!old || JSON.stringify(stripMeta(old)) !== JSON.stringify(stripMeta(merged))) { puts.push(merged); if ((s === 'reports' || s === 'siswa') && old?.syncedAt !== now) pulled++; }
       }
       if (puts.length) await db.putMany(s, puts);
       for (const r of cur.values()) {
@@ -70,7 +70,7 @@ export async function syncData(settings) {
         if (r.syncedAt || r.seed) {
           await db.del(s, r.id);
           if (s === 'reports') for (const f of await db.byIndex('files', 'reportId', r.id)) if (f.status === 'uploaded') await db.del('files', f.id);
-          if (!r.seed && (s === 'reports' || s === 'mahasiswa')) removed++;
+          if (!r.seed && (s === 'reports' || s === 'siswa')) removed++;
         }
       }
     }

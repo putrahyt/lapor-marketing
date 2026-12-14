@@ -114,6 +114,7 @@ function tabs() {
     };
   });
   list.push({ title: 'Mahasiswa Baru', store: 'mahasiswa', cols: [['id', 'ID'], ['asalSekolah', 'Asal Sekolah'], ['daerah', 'Daerah'], ['propinsi', 'Provinsi'], ['tahun', 'Tahun'], ['jumlah', 'Jumlah Mahasiswa'], ['updatedAt', 'Diubah']] });
+  list.push({ title: 'Data Siswa', store: 'siswa', cols: [['id', 'ID'], ['sekolah', 'Asal Sekolah'], ['kelas', 'Kelas'], ['nama', 'Nama Siswa'], ['alamat', 'Alamat'], ['wa', 'No WhatsApp'], ['keterangan', 'Keterangan'], ['petugas', 'Petugas'], ['createdAt', 'Dibuat'], ['updatedAt', 'Diubah']] });
   list.push({ title: 'Jenis Kegiatan', store: 'jenis', cols: [['id', 'ID'], ['kategori', 'Kategori'], ['nama', 'Jenis Kegiatan'], ['urutan', 'Urutan'], ['updatedAt', 'Diubah']] });
   return list;
 }
@@ -463,7 +464,7 @@ function sync(req, me) {
       });
     };
     (ch.deletes || []).forEach(function (x) { removeId(x.store, x.id, null); });
-    ['reports', 'mahasiswa', 'jenis'].forEach(function (store) {
+    ['reports', 'mahasiswa', 'jenis', 'siswa'].forEach(function (store) {
       (ch[store] || []).forEach(function (rec) {
         if (!rec || !rec.id) return;
         const d = store === 'reports' ? T.filter(function (x) { return x.t.kategori === rec.kategori; })[0] : byStore(store)[0];
@@ -487,9 +488,13 @@ function sync(req, me) {
         const ti = d.idx.tanggal;
         d.rows.sort(function (a, b) { return String(a[ti]).localeCompare(String(b[ti])); });
       }
+      if (d.changed && d.t.store === 'siswa') {
+        const k = function (r) { return [r[d.idx.sekolah], r[d.idx.kelas], r[d.idx.nama]].map(function (x) { return String(x).toLowerCase(); }).join('|'); };
+        d.rows.sort(function (a, b) { return k(a).localeCompare(k(b)); });
+      }
       writeTab(d);
     });
-    const data = { reports: [], mahasiswa: [], jenis: [], kategori: [] };
+    const data = { reports: [], mahasiswa: [], jenis: [], kategori: [], siswa: [] };
     T.forEach(function (d) { d.rows.forEach(function (r) { data[d.t.store].push(fromRow(d, r)); }); });
     KAT_DATA.rows.forEach(function (r) { const k = fromRow(KAT_DATA, r); if (k.id && k.label) data.kategori.push(k); });
     const res = { ok: true, data: data, time: new Date().toISOString(), user: publicUser(me) };
