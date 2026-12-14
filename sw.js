@@ -1,5 +1,5 @@
 // Service worker: menyimpan semua file aplikasi agar bisa dibuka tanpa internet
-const CACHE = 'lapor-marketing-v2.7.0';
+const CACHE = 'lapor-marketing-v2.7.1';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './js/app.js', './js/config.js', './js/db.js', './js/excel.js', './js/sync.js', './js/datasync.js', './js/server.js', './js/ui.js',

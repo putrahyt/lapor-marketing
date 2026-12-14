@@ -517,3 +517,6 @@ h4.group-title { font-size: 14px; margin: 12px 0 8px; }
   .cat-card b { font-size: 20px; line-height: 1.15; }
   .cat-card .cat-add { top: 50%; transform: translateY(-50%); right: 6px; }
 }
+.school-title span { display: flex; flex-direction: column; line-height: 1.25; }
+.school-title small { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.siswa-item .item-sub + .item-sub { margin-top: 1px; }

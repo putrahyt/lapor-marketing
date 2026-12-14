@@ -587,6 +587,7 @@ function siswaRow(x) {
   return `<div class="item siswa-item" data-id="${x.id}">
     <span class="avatar">${esc((x.nama || '?').trim().charAt(0).toUpperCase())}</span>
     <span class="item-main" data-edit><span class="item-title">${esc(x.nama)}</span>
+      <span class="item-sub">${esc(x.sekolah)}${x.kelas ? ' · Kelas ' + esc(x.kelas) : ''}</span>
       <span class="item-sub">${[x.alamat, x.wa].filter(Boolean).map(esc).join(' · ') || '<i>Belum ada alamat / WA</i>'}</span></span>
     <span class="row siswa-act">
       ${wa ? `<a class="btn btn-wa btn-sm" href="${wa}" target="_blank" rel="noopener" aria-label="Chat WhatsApp ${esc(x.nama)}">${icon('wa')}<span>WhatsApp</span></a>
@@ -630,7 +631,7 @@ async function viewSiswa(el) {
     $('#s-results', el).innerHTML = list.length
       ? `<p class="muted small result-count">${list.length} siswa</p>` + [...groups.entries()].map(([k, xs]) => {
         const [sekolah, kelas] = k.split('\u0000');
-        const head = sekolah !== prevSek ? `<h3 class="school-title">${icon('school')}<span>${esc(sekolah)}</span></h3>` : '';
+        const head = sekolah !== prevSek ? `<h3 class="school-title">${icon('school')}<span><small class="muted">Asal sekolah</small>${esc(sekolah)}</span></h3>` : '';
         prevSek = sekolah;
         return `${head}<div class="group-head"><h4 class="group-title">Kelas ${esc(kelas)} <span class="muted">· ${xs.length} siswa</span></h4>
           <button class="link small" data-addto="${esc(sekolah)}" data-kelas="${esc(kelas === '-' ? '' : kelas)}">${icon('plus')}Tambah</button></div>
@@ -769,11 +770,11 @@ function exportSiswa(list, sekolah) {
   const bySek = new Map(); list.forEach((x) => { if (!bySek.has(x.sekolah)) bySek.set(x.sekolah, []); bySek.get(x.sekolah).push(x); });
   for (const [sek, xs] of [...bySek.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     xs.sort((a, b) => sortKelas(a.kelas, b.kelas) || a.nama.localeCompare(b.nama));
-    const aoa = [[`DATA SISWA ${sek.toUpperCase()}`], ['No', 'Kelas', 'Nama Siswa', 'Alamat', 'No WhatsApp', 'Link WhatsApp', 'Keterangan']];
-    xs.forEach((x, i) => aoa.push([i + 1, x.kelas, x.nama, x.alamat, x.wa, waLink(x.wa), x.keterangan || '']));
+    const aoa = [[`DATA SISWA ${sek.toUpperCase()}`], ['No', 'Nama Siswa', 'Asal Sekolah', 'Kelas', 'Alamat', 'No WhatsApp', 'Link WhatsApp', 'Keterangan']];
+    xs.forEach((x, i) => aoa.push([i + 1, x.nama, x.sekolah, x.kelas, x.alamat, x.wa, waLink(x.wa), x.keterangan || '']));
     const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = [{ wch: 5 }, { wch: 12 }, { wch: 30 }, { wch: 36 }, { wch: 16 }, { wch: 28 }, { wch: 24 }];
-    xs.forEach((x, i) => { const l = waLink(x.wa); if (l) ws[XLSX.utils.encode_cell({ r: i + 2, c: 5 })].l = { Target: l }; });
+    ws['!cols'] = [{ wch: 5 }, { wch: 30 }, { wch: 30 }, { wch: 12 }, { wch: 36 }, { wch: 16 }, { wch: 28 }, { wch: 24 }];
+    xs.forEach((x, i) => { const l = waLink(x.wa); if (l) ws[XLSX.utils.encode_cell({ r: i + 2, c: 6 })].l = { Target: l }; });
     let name = sek.replace(/[\\/?*[\]:]/g, ' ').slice(0, 28) || 'Sekolah'; let n = 2; while (used.has(name)) name = name.slice(0, 26) + ' ' + n++;
     used.add(name); XLSX.utils.book_append_sheet(wb, ws, name);
   }
