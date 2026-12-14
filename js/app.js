@@ -1031,8 +1031,9 @@ async function viewSettings(el) {
     <section class="card">
       <h3 class="card-title">${icon('database')}Data & cadangan</h3>
       <p class="muted small">Data tersimpan di browser perangkat ini: ${counts.r} laporan, ${counts.f} file${est ? ` · memakai ${fmtSize(est.usage || 0)} dari ${fmtSize(est.quota || 0)}` : ''}${persisted ? ' · penyimpanan permanen aktif' : ''}.
-      Data juga tersimpan di Google Spreadsheet saat sinkron. Cadangan file .json tetap bisa dibuat untuk berjaga-jaga.</p>
+      Data juga tersimpan di Google Spreadsheet saat sinkron. Untuk dibuka di Excel, pakai <b>Unduh semua laporan (Excel)</b>. File .json hanya untuk dipulihkan lagi ke aplikasi ini.</p>
       <div class="row gap wrap">
+        <button class="btn btn-primary" id="d-excel">${icon('download')}Unduh semua laporan (Excel)</button>
         <button class="btn btn-ghost" id="d-import">${icon('upload')}Impor Excel</button>
         <button class="btn btn-ghost" id="d-backup">${icon('download')}Unduh cadangan (.json)</button>
         <label class="btn btn-ghost">${icon('refresh')}Pulihkan dari file<input type="file" accept=".json,application/json" hidden id="d-restore"></label>
@@ -1091,6 +1092,12 @@ async function viewSettings(el) {
   loadUsersList(el);
   $('#u-add', el).onclick = () => editUser(null, el);
   $('#d-import', el).onclick = importExcelFlow;
+  $('#d-excel', el).onclick = async () => {
+    const [reports, files] = await Promise.all([db.all('reports'), db.all('files')]);
+    if (!reports.length) return toast('Belum ada laporan', 'error');
+    exportWorkbook({ reports, files, mahasiswa: [], periodLabel: '(Semua Data)', filename: `Laporan Kegiatan Marketing - Semua Data ${today()}.xlsx` });
+    toast('File Excel diunduh', 'success');
+  };
   $('#d-backup', el).onclick = async () => {
     const data = await backupData();
     const a = document.createElement('a');
